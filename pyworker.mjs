@@ -27,6 +27,7 @@ self.onmessage = async (event) => {
       settings.windowMs,
       settings.stepMs,
       settings.chordThresholdMs,
+      JSON.stringify(settings.bypass ? {} : settings.controls),
     );
     self.postMessage({ type: "analysis", id, result: JSON.parse(json) });
   } catch (error) {

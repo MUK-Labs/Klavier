@@ -12,7 +12,6 @@
     <div>
       <div class="eyebrow">MIDI · PYTHON · LOCAL-FIRST</div>
       <h1>Expressive Performance Lab</h1>
-      <p class="subtitle">Explore timing, dynamics and articulation as evolving performance gestures.</p>
     </div>
     <div class="header-actions">
       <button id="fullscreenButton" class="fullscreen-button" title="Toggle fullscreen (F)">⛶ Fullscreen</button>
@@ -40,53 +39,72 @@
       </div>
     </section>
 
-    <section class="metrics-grid">
-      <article class="metric card"><span>Velocity</span><strong id="liveVelocity">—</strong><small>MIDI 1–127</small></article>
-      <article class="metric card"><span>Pace</span><strong id="livePace">—</strong><small>BPM-like onset proxy</small></article>
-      <article class="metric card"><span>Articulation</span><strong id="liveArticulation">—</strong><small>&lt;1 gap · &gt;1 overlap</small></article>
-      <article class="metric card"><span>Density</span><strong id="liveDensity">—</strong><small>notes / second</small></article>
-    </section>
-
     <section class="viz-grid">
       <article class="card timeline-card">
-        <div class="card-heading">
-          <div>
+        <div class="timeline-heading">
+          <div class="view-controls">
             <h2>Expressive timeline</h2>
-            <p>Local descriptors computed in Python from the raw MIDI stream.</p>
+            <div class="segmented" role="group" aria-label="Timeline view">
+              <button id="curvesView" aria-pressed="true">Curves</button>
+              <button id="variabilityView" aria-pressed="false">Variability</button>
+            </div>
           </div>
-          <label class="compact-control">Smoothing
-            <input id="windowRange" type="range" min="600" max="5000" value="1800" step="100" />
-            <output id="windowLabel">1.8 s</output>
-          </label>
+          <div class="view-controls">
+            <label class="check"><input id="showEvents" type="checkbox" checked /> MIDI events</label>
+            <label class="check"><input id="showWorm" type="checkbox" aria-controls="wormCard" /> Performance Worm</label>
+            <label class="compact-control">Smoothing
+              <input id="windowRange" type="range" min="600" max="5000" value="1800" step="100" />
+              <output id="windowLabel" for="windowRange">1.8 s</output>
+            </label>
+          </div>
         </div>
-        <canvas id="timeline" width="1200" height="520"></canvas>
-        <div class="legend">
-          <span><i class="swatch velocity"></i>velocity</span>
-          <span><i class="swatch pace"></i>pace</span>
-          <span><i class="swatch articulation"></i>articulation</span>
-          <span><i class="swatch density"></i>density</span>
+        <div class="chart">
+          <div class="readouts">
+            <div class="velocity">Velocity<strong id="liveVelocity">—</strong><small>MIDI</small></div>
+            <div class="pace">Pace<strong id="livePace">—</strong><small>BPM proxy</small></div>
+            <div class="articulation">Articulation<strong id="liveArticulation">—</strong><small>ratio</small></div>
+            <div class="density">Density<strong id="liveDensity">—</strong><small>notes/s</small></div>
+          </div>
+          <canvas id="timeline" aria-label="Four MIDI measurements over time" aria-describedby="viewNote"></canvas>
         </div>
+        <p id="viewNote" class="view-note"></p>
       </article>
 
-      <article class="card worm-card">
+      <article id="wormCard" class="card worm-card" hidden>
         <div class="card-heading">
           <div>
             <h2>Performance Worm</h2>
             <p>Trajectory through local pace × dynamics space.</p>
           </div>
         </div>
-        <canvas id="worm" width="620" height="520"></canvas>
+        <canvas id="worm" aria-label="Pace against velocity"></canvas>
         <div class="axis-note"><span>← slower</span><span>faster →</span></div>
       </article>
     </section>
 
+    <section class="card variation">
+      <div class="card-heading">
+        <div>
+          <h2>Shape variation</h2>
+          <p>Scale differences from each axis. 0× flattens them, 1× keeps them and 2× doubles them.</p>
+        </div>
+        <div class="view-controls">
+          <label class="check"><input id="bypass" type="checkbox" disabled /> Show original</label>
+          <button id="resetControls">Reset all</button>
+        </div>
+      </div>
+      <div id="controls" class="controls"></div>
+      <p class="view-note">Pace adjusts the time between attacks. Density then shifts whole attacks, which can also change pace. <span id="limitNote" role="status"></span></p>
+    </section>
+
     <section class="lower-grid">
       <article class="card">
-        <div class="card-heading"><div><h2>Session</h2><p>The original MIDI events are always preserved; recordings auto-save when stopped.</p></div></div>
+        <div class="card-heading"><div><h2>Session</h2><p>Recordings auto-save when stopped. Edits always keep the original MIDI.</p></div></div>
         <div class="session-form">
           <label>Title <input id="sessionTitle" value="Untitled performance" /></label>
           <div class="button-row">
             <button id="saveButton" disabled>Save now</button>
+            <button id="exportMidi" disabled>Export MIDI</button>
             <button id="exportJson" disabled>Export JSON</button>
             <button id="exportCsv" disabled>Export CSV</button>
           </div>
@@ -102,11 +120,14 @@
 
     <details class="card research-note">
       <summary>About the descriptors</summary>
-      <p><strong>Velocity</strong> is MIDI key velocity, not acoustic loudness. <strong>Pace</strong> is a score-free proxy obtained from the median interval between distinct onset groups, so it should not be interpreted as a definitive beat-tracking estimate. <strong>Articulation</strong> is a score-free duration/next-attack ratio. These intentionally remain interpretable measurements rather than a single judgement of “good phrasing.”</p>
+      <p><strong>Velocity</strong> averages MIDI key strikes. <strong>Pace</strong> uses the median interval between distinct attacks as a BPM proxy. <strong>Articulation</strong> compares note length with time to the next attack. A ratio below 1 means a gap and above 1 means overlap. <strong>Density</strong> counts note starts per second in the smoothing window.</p>
+      <p><strong>Variability</strong> shows the change in each curve per second, measured every 200 ms. The dashed line marks zero. Gaps indicate missing measurements.</p>
+      <p>Each edit starts from the recording. The pace axis sets an interval of 60,000 ms divided by BPM. Articulation edits note lengths in milliseconds. Density edits the number of notes in an attack divided by seconds to the next attack. Clear either of the last two axis fields to use the first recorded value again.</p>
+      <p>Edits respect the MIDI velocity range, keep releases in order and keep attacks separate. Density extensions are limited to 10 seconds per interval, or the existing interval if longer. MIDI and CSV export the current view of the performance. JSON also includes the original events and controls.</p>
     </details>
   </main>
 
-  <footer>Expressive Performance Lab · v0.1 · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a></footer>
+  <footer>Expressive Performance Lab · v0.2 · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a></footer>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

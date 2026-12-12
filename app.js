@@ -1,3 +1,6 @@
+import { drawAll, lanes } from "./timeline.js";
+import { midiFile } from "./midi.mjs";
+
 const $ = (id) => document.getElementById(id);
 
 const MIDI_PREF_KEY = "epl-midi-input-v1";
@@ -24,27 +27,110 @@ const settings = {
   get windowMs() { return Number($("windowRange").value); },
   stepMs: 200,
   chordThresholdMs: 70,
+  get controls() {
+    return Object.fromEntries(lanes.map(({ key }) => {
+      const axis = $(key + "Axis");
+      return [key, {
+        axis: axis.validity.valid && axis.value ? axis.valueAsNumber : null,
+        gain: $(key + "Gain").valueAsNumber,
+      }];
+    }));
+  },
+  get bypass() { return $("bypass").checked; },
 };
+
+const axes = {
+  velocity: { label: "Axis · MIDI", min: 1, max: 127, initial: 64 },
+  pace: { label: "Axis · BPM", min: 20, max: 360, initial: 64 },
+  articulation: { label: "Length axis · ms", min: 1, max: 60000, auto: "First note" },
+  density: { label: "Density axis · notes/s", min: 0.01, max: 1000, auto: "First attack" },
+};
+
+function createControls() {
+  for (const { key, label } of lanes) {
+    const axis = axes[key];
+    const card = document.createElement("article");
+    card.className = key;
+    card.innerHTML = `
+      <div class="gain-label">
+        <label for="${key}Gain">${label}</label>
+        <output id="${key}Value" for="${key}Gain"></output>
+      </div>
+      <input id="${key}Gain" type="range" min="0" max="2" step="0.01" value="1" />
+      <div class="range-ticks" aria-hidden="true"><span>0×</span><span>1×</span><span>2×</span></div>
+      <label class="axis-label"><span>${axis.label}</span>
+        <input id="${key}Axis" aria-label="${label} ${axis.label}" type="number"
+          min="${axis.min}" max="${axis.max}" step="${key === "velocity" ? 1 : "any"}" />
+      </label>`;
+    $("controls").appendChild(card);
+    const input = $(key + "Axis");
+    if (axis.auto) input.title = "Clear to use the " + axis.auto.toLowerCase();
+    input.onchange = () => {
+      if (!input.validity.valid || !input.value) input.value = axis.initial ?? "";
+      controlsChanged();
+    };
+  }
+  $("controls").oninput = controlsChanged;
+  $("resetControls").onclick = () => { restoreControls(); scheduleAnalysis(); };
+  $("bypass").onchange = scheduleAnalysis;
+  restoreControls();
+}
+
+function restoreControls(saved = {}) {
+  for (const { key } of lanes) {
+    $(key + "Gain").value = saved.controls?.[key]?.gain ?? 1;
+    $(key + "Axis").value = saved.controls?.[key]?.axis ?? axes[key].initial ?? "";
+  }
+  $("bypass").checked = saved.bypass || false;
+  updateControls();
+}
+
+function controlsChanged() {
+  $("bypass").checked = false;
+  updateControls();
+  scheduleAnalysis();
+}
+
+function updateControls() {
+  const controls = settings.controls;
+  $("bypass").disabled = !Object.values(controls).some(c => c.gain !== 1);
+  for (const { key } of lanes) {
+    const text = controls[key].gain.toFixed(2) + "×";
+    $(key + "Value").value = text;
+    $(key + "Gain").setAttribute("aria-valuetext", text);
+    if (axes[key].auto) {
+      const value = state.analysis?.edits.axes[key];
+      $(key + "Axis").placeholder = value == null ? "Auto" : String(+value.toFixed(3));
+    }
+  }
+  const limited = Object.values(state.analysis?.edits.limited || {}).reduce((a, b) => a + b, 0);
+  $("limitNote").textContent = limited ? `${limited} adjustment${limited === 1 ? "" : "s"} limited to preserve valid MIDI and distinct attacks.` : "";
+}
+
+function setSessionActions(enabled) {
+  for (const id of ["saveButton", "exportJson", "exportCsv", "exportMidi"]) $(id).disabled = !enabled;
+}
 
 const worker = new Worker("./pyworker.mjs", { type: "module" });
 worker.onmessage = (e) => {
+  if (e.data.id != null && e.data.id !== state.requestId) return;
   if (e.data.type === "ready") {
     state.workerReady = true;
     $("pythonDot").classList.add("ready");
     $("pythonStatus").textContent = "Python ready";
     updateRecordAvailability();
+    if (state.events.length) requestAnalysis();
   } else if (e.data.type === "analysis") {
     state.analysisBusy = false;
     state.analysis = e.data.result;
-    drawAll();
-    updateLiveMetrics();
-    $("saveButton").disabled = state.events.length === 0;
-    $("exportJson").disabled = state.events.length === 0;
-    $("exportCsv").disabled = state.events.length === 0;
+    drawAll(state.analysis);
+    updateControls();
+    updateClock();
+    setSessionActions(!state.analysisQueued && !scheduleTimer);
     if (state.analysisQueued) {
       state.analysisQueued = false;
       requestAnalysis();
-    } else if (state.autoSavePending) {
+    } else if (state.autoSavePending && !scheduleTimer) {
       state.autoSavePending = false;
       saveSession(true);
     }
@@ -161,10 +247,7 @@ function onMidiMessage(event) {
 }
 
 function startRecording() {
-  state.events = [];
-  state.analysis = null;
-  state.currentSessionId = null;
-  state.sessionCreatedAt = null;
+  clearSession();
   state.recording = true;
   state.currentSessionId = crypto.randomUUID();
   state.sessionCreatedAt = new Date().toISOString();
@@ -172,7 +255,6 @@ function startRecording() {
   $("recordButton").textContent = "■ Stop";
   $("recordButton").classList.add("recording");
   $("sessionTitle").value = `Performance ${new Date().toLocaleString()}`;
-  drawAll();
   tickClock();
   state.autosaveTimer = setInterval(scheduleAnalysis, 500);
 }
@@ -207,12 +289,16 @@ function updateClock() {
 
 let scheduleTimer;
 function scheduleAnalysis() {
-  clearTimeout(scheduleTimer);
+  if (!state.events.length || scheduleTimer) return;
+  setSessionActions(false);
   scheduleTimer = setTimeout(requestAnalysis, 70);
 }
 
 function requestAnalysis() {
+  clearTimeout(scheduleTimer);
+  scheduleTimer = null;
   if (!state.workerReady || !state.events.length) return;
+  setSessionActions(false);
   if (state.analysisBusy) {
     state.analysisQueued = true;
     return;
@@ -222,12 +308,17 @@ function requestAnalysis() {
     type: "analyze",
     id: ++state.requestId,
     events: state.events,
-    settings: { windowMs: settings.windowMs, stepMs: settings.stepMs, chordThresholdMs: settings.chordThresholdMs },
+    settings: { ...settings },
   });
 }
 
 function clearSession() {
   if (state.recording) stopRecording();
+  clearTimeout(scheduleTimer);
+  scheduleTimer = null;
+  ++state.requestId;
+  state.analysisBusy = false;
+  state.analysisQueued = false;
   state.events = [];
   state.analysis = null;
   state.currentSessionId = null;
@@ -235,13 +326,12 @@ function clearSession() {
   state.autoSavePending = false;
   $("clock").textContent = "00:00.0";
   $("sessionTitle").value = "Untitled performance";
-  ["saveButton", "exportJson", "exportCsv"].forEach(id => $(id).disabled = true);
-  updateLiveMetrics();
-  drawAll();
+  setSessionActions(false);
+  restoreControls();
+  drawAll(null);
 }
 
 function makeDemo() {
-  if (state.recording) stopRecording();
   clearSession();
   const events = [];
   let t = 0;
@@ -262,114 +352,6 @@ function makeDemo() {
   requestAnalysis();
 }
 
-function updateLiveMetrics() {
-  const frames = state.analysis?.frames || [];
-  let frame = [...frames].reverse().find(f => f.velocity != null || f.pace != null) || frames.at(-1);
-  const fmt = (x, digits=0) => x == null ? "—" : Number(x).toFixed(digits);
-  $("liveVelocity").textContent = fmt(frame?.velocity, 0);
-  $("livePace").textContent = fmt(frame?.pace, 0);
-  $("liveArticulation").textContent = fmt(frame?.articulation, 2);
-  $("liveDensity").textContent = fmt(frame?.density, 1);
-}
-
-function setupCanvas(canvas) {
-  const dpr = window.devicePixelRatio || 1;
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(320, Math.round(rect.width));
-  const h = Math.round(w * (canvas.height / canvas.width));
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, w, h };
-}
-
-function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
-
-function drawAll() {
-  drawTimeline();
-  drawWorm();
-}
-
-function drawTimeline() {
-  const { ctx, w, h } = setupCanvas($("timeline"));
-  ctx.clearRect(0, 0, w, h);
-  const frames = state.analysis?.frames || [];
-  const pad = { l: 44, r: 14, t: 18, b: 28 };
-  const chartW = w - pad.l - pad.r;
-  const chartH = h - pad.t - pad.b;
-  const lanes = [
-    { key: "velocity", label: "VEL", min: 1, max: 127, color: css("--velocity") },
-    { key: "pace", label: "PACE", min: 40, max: 240, color: css("--pace") },
-    { key: "articulation", label: "ART", min: 0, max: 2, color: css("--articulation"), ref: 1 },
-    { key: "density", label: "DENS", min: 0, max: Math.max(8, ...frames.map(f => f.density || 0)), color: css("--density") },
-  ];
-  const laneH = chartH / lanes.length;
-  const endT = Math.max(1000, state.analysis?.summary?.duration_ms || 1000);
-
-  ctx.font = "11px system-ui";
-  ctx.textBaseline = "middle";
-  lanes.forEach((lane, li) => {
-    const top = pad.t + li * laneH;
-    ctx.strokeStyle = "#2b3038";
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(pad.l, top); ctx.lineTo(w - pad.r, top); ctx.stroke();
-    ctx.fillStyle = "#7f8794"; ctx.fillText(lane.label, 7, top + laneH / 2);
-    if (lane.ref != null) {
-      const y = top + laneH - ((lane.ref - lane.min) / (lane.max - lane.min)) * laneH;
-      ctx.strokeStyle = "#3a404a"; ctx.setLineDash([4, 4]);
-      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke(); ctx.setLineDash([]);
-    }
-    ctx.strokeStyle = lane.color; ctx.lineWidth = 2;
-    ctx.beginPath();
-    let started = false;
-    frames.forEach((f) => {
-      const value = f[lane.key];
-      if (value == null) { started = false; return; }
-      const x = pad.l + (f.t / endT) * chartW;
-      const norm = Math.max(0, Math.min(1, (value - lane.min) / (lane.max - lane.min)));
-      const y = top + laneH - norm * (laneH - 10) - 5;
-      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-  });
-  ctx.strokeStyle = "#2b3038";
-  ctx.beginPath(); ctx.moveTo(pad.l, pad.t + chartH); ctx.lineTo(w - pad.r, pad.t + chartH); ctx.stroke();
-  ctx.fillStyle = "#7f8794"; ctx.textBaseline = "top";
-  for (let i = 0; i <= 4; i++) {
-    const x = pad.l + (i / 4) * chartW;
-    const seconds = endT * i / 4 / 1000;
-    ctx.fillText(`${seconds.toFixed(seconds < 10 ? 1 : 0)}s`, x - 8, h - 21);
-  }
-}
-
-function drawWorm() {
-  const { ctx, w, h } = setupCanvas($("worm"));
-  ctx.clearRect(0, 0, w, h);
-  const pad = 38;
-  const frames = (state.analysis?.frames || []).filter(f => f.velocity != null && f.pace != null);
-  const xMin = 40, xMax = 240, yMin = 1, yMax = 127;
-  const sx = (v) => pad + (Math.max(xMin, Math.min(xMax, v)) - xMin) / (xMax - xMin) * (w - 2 * pad);
-  const sy = (v) => h - pad - (Math.max(yMin, Math.min(yMax, v)) - yMin) / (yMax - yMin) * (h - 2 * pad);
-  ctx.strokeStyle = "#2b3038"; ctx.lineWidth = 1;
-  for (let i = 0; i <= 4; i++) {
-    const x = pad + i / 4 * (w - 2 * pad); ctx.beginPath(); ctx.moveTo(x, pad); ctx.lineTo(x, h - pad); ctx.stroke();
-    const y = pad + i / 4 * (h - 2 * pad); ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke();
-  }
-  ctx.fillStyle = "#7f8794"; ctx.font = "11px system-ui";
-  ctx.save(); ctx.translate(13, h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("velocity →", 0, 0); ctx.restore();
-  if (!frames.length) return;
-  frames.forEach((f, i) => {
-    if (i === 0) return;
-    const alpha = 0.12 + 0.78 * (i / frames.length);
-    ctx.strokeStyle = `rgba(167,243,208,${alpha})`;
-    ctx.lineWidth = 1.5 + 2 * (i / frames.length);
-    ctx.beginPath(); ctx.moveTo(sx(frames[i - 1].pace), sy(frames[i - 1].velocity)); ctx.lineTo(sx(f.pace), sy(f.velocity)); ctx.stroke();
-  });
-  const last = frames.at(-1);
-  ctx.fillStyle = css("--accent"); ctx.beginPath(); ctx.arc(sx(last.pace), sy(last.velocity), 6, 0, Math.PI * 2); ctx.fill();
-}
-
 const DB_NAME = "expressive-performance-lab";
 const STORE = "sessions";
 function openDb() {
@@ -383,21 +365,21 @@ function openDb() {
 
 async function saveSession(silent = false) {
   if (!state.events.length) return;
-  const db = await openDb();
-  const tx = db.transaction(STORE, "readwrite");
   const session = {
     id: state.currentSessionId || crypto.randomUUID(),
     title: $("sessionTitle").value.trim() || "Untitled performance",
     createdAt: state.sessionCreatedAt || new Date().toISOString(),
     midiDevice: state.input?.name || "unknown / demo",
-    events: state.events,
+    events: state.events.slice(),
     analysis: state.analysis,
-    settings: { windowMs: settings.windowMs, stepMs: settings.stepMs, chordThresholdMs: settings.chordThresholdMs },
-    formatVersion: 1,
+    settings: { ...settings },
+    formatVersion: 2,
   };
-  tx.objectStore(STORE).put(session);
   state.currentSessionId = session.id;
   state.sessionCreatedAt = session.createdAt;
+  const db = await openDb();
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).put(session);
   await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
   db.close();
   await refreshSessions();
@@ -435,17 +417,16 @@ async function refreshSessions() {
 }
 
 function loadSession(session) {
-  if (state.recording) stopRecording();
+  clearSession();
   state.events = session.events || [];
-  state.analysis = session.analysis || null;
   state.currentSessionId = session.id;
   state.sessionCreatedAt = session.createdAt;
   $("sessionTitle").value = session.title || "Untitled performance";
   if (session.settings?.windowMs) $("windowRange").value = session.settings.windowMs;
   updateWindowLabel();
-  ["saveButton", "exportJson", "exportCsv"].forEach(id => $(id).disabled = !state.events.length);
-  updateClock(); updateLiveMetrics(); drawAll();
-  if (!state.analysis && state.events.length) requestAnalysis();
+  restoreControls(session.settings);
+  // Rebuild older sessions from their raw events to include rates and event marks.
+  requestAnalysis();
 }
 
 async function deleteSession(id) {
@@ -471,7 +452,7 @@ function exportJson() {
     exportedAt: new Date().toISOString(),
     events: state.events,
     analysis: state.analysis,
-    settings: { windowMs: settings.windowMs, stepMs: settings.stepMs, chordThresholdMs: settings.chordThresholdMs },
+    settings: { ...settings },
   };
   download("expressive-performance-session.json", JSON.stringify(payload, null, 2), "application/json");
 }
@@ -479,6 +460,7 @@ function exportJson() {
 function exportCsv() {
   const frames = state.analysis?.frames || [];
   const keys = ["t", "velocity", "pace", "articulation", "density", "register", "pedal", "chord_spread"];
+  keys.push(...lanes.map(lane => lane.key + "_rate"));
   const rows = [keys.join(","), ...frames.map(f => keys.map(k => f[k] ?? "").join(","))];
   download("expressive-performance-features.csv", rows.join("\n"), "text/csv");
 }
@@ -504,7 +486,7 @@ function updateFullscreenButton() {
   const active = Boolean(document.fullscreenElement);
   $("fullscreenButton").textContent = active ? "⛶ Exit fullscreen" : "⛶ Fullscreen";
   document.body.classList.toggle("is-fullscreen", active);
-  requestAnimationFrame(drawAll);
+  requestAnimationFrame(() => drawAll());
 }
 
 $("connectMidi").onclick = () => connectMidi();
@@ -513,6 +495,10 @@ $("recordButton").onclick = toggleRecording;
 $("demoButton").onclick = makeDemo;
 $("clearButton").onclick = clearSession;
 $("saveButton").onclick = () => saveSession(false);
+$("exportMidi").onclick = () => {
+  const events = state.analysis.edited_events || state.events;
+  download("expressive-performance.mid", midiFile(events), "audio/midi");
+};
 $("exportJson").onclick = exportJson;
 $("exportCsv").onclick = exportCsv;
 $("windowRange").oninput = () => { updateWindowLabel(); scheduleAnalysis(); };
@@ -524,11 +510,9 @@ document.addEventListener("keydown", (event) => {
     toggleFullscreen();
   }
 });
-window.addEventListener("resize", drawAll);
-
+createControls();
 updateWindowLabel();
 refreshSessions();
-drawAll();
 restoreMidiIfPermitted();
 
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
