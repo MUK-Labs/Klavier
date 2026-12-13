@@ -29,25 +29,36 @@ const ready = initialize().catch((error) => {
 self.onmessage = async (event) => {
   await ready;
   const { type, id, events, settings } = event.data;
-  if (type === "score" || type === "align") {
+  if (type === "score" || type === "takeScore" || type === "align" || type === "take") {
     try {
       let result;
-      if (type === "score") {
+      if (type === "score" || type === "takeScore") {
         if (!importScore) {
           await loadSource("./score.py");
           importScore = pyodide.globals.get("import_score");
         }
         result = JSON.parse(importScore(event.data.bytes));
       } else {
-        const { alignScore } = await import("./alignment.mjs" + assetQuery);
+        const { alignScore, recordedStrikes } = await import("./alignment.mjs" + assetQuery);
         const { notes, played, first, last } = event.data;
-        result = alignScore(notes, played, first, last);
+        const pairs = alignScore(notes, played ?? recordedStrikes(events), first, last);
+        if (type === "align") result = pairs;
+        else {
+          const analyzeTake = pyodide.globals.get("analyze_score_take");
+          try {
+            const matches = pairs.map(([s, p]) => [s, p, notes[s].q]);
+            result = JSON.parse(analyzeTake(JSON.stringify(events), JSON.stringify(matches)));
+          } finally {
+            analyzeTake.destroy();
+          }
+        }
       }
       self.postMessage({ type, id, result });
     } catch (error) {
       const message = error.message.split("ValueError: ").at(-1).trim();
-      self.postMessage({ type, id, error: message.includes("Traceback") ?
-        "Could not read the score. Check the file format and try again." : message });
+      const fallback = type === "take" ? "Could not measure this recording." :
+        "Could not read the score. Check the file format and try again.";
+      self.postMessage({ type, id, error: message.includes("Traceback") ? fallback : message });
     }
     return;
   }

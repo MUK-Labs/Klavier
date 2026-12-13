@@ -3,6 +3,11 @@
 const ROLL_MS = 180;
 const MAX_CELLS = 48_000_000;
 
+export function recordedStrikes(events) {
+  return events.filter(({ data }) => (data[0] & 0xf0) === 0x90 && data[2] > 0)
+    .map(({ t, data }) => ({ onset: t, pitch: data[1] })).sort((a, b) => a.onset - b.onset);
+}
+
 function chords(notes, first, last) {
   const groups = [];
   for (const [index, note] of notes.entries()) {
@@ -25,7 +30,7 @@ export function alignScore(notes, played, first = 0, last = Infinity) {
   if (!groups.length) throw Error("No score notes in these bars. Choose another range.");
   const width = played.length + 1;
   if (groups.length * width > MAX_CELLS) {
-    throw Error("This alignment is too large. Narrow the score range under Review.");
+    throw Error("This alignment is too large. Narrow the score range.");
   }
   const trace = new Uint8Array(groups.length * width);
   const gap = new Float64Array(width).fill(-Infinity);

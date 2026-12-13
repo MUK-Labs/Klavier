@@ -210,15 +210,37 @@ def _gain_at(curve, position):
     return y0 + (y1 - y0) * t
 
 
-def _reference_times(times, positions, indices, by_bar):
+def _fit_tempo(quarters, onsets):
+    """Least squares with an intercept. One observation per matched strike."""
+    if len(quarters) < 2:
+        return None
+    q_mean, t_mean = _mean(quarters), _mean(onsets)
+    xx = math.fsum((q - q_mean) ** 2 for q in quarters)
+    if not xx:
+        return None
+    slope = math.fsum((q - q_mean) * (t - t_mean)
+                      for q, t in zip(quarters, onsets)) / xx
+    if slope <= 0:
+        return None
+    intercept = t_mean - slope * q_mean
+    return {"ms_per_quarter": slope, "intercept_ms": intercept, "bpm": 60000 / slope}
+
+
+def _reference_times(times, positions, indices, mode):
     """Interpolate elapsed time against written quarters, never against note rank."""
     if len(indices) < 2:
-        return {}
+        return {}, None
+    if mode == "fit":
+        fit = _fit_tempo([positions[i][0] for i in indices], [times[i] for i in indices])
+        if not fit:
+            return {}, None
+        return {i: fit["intercept_ms"] + fit["ms_per_quarter"] * positions[i][0]
+                for i in indices}, fit
     first, last = indices[0], indices[-1]
     if positions[last][0] <= positions[first][0] or times[last] <= times[first]:
-        return {}
+        return {}, None
     anchors = [first]
-    if by_bar:
+    if mode == "bars":
         for i in indices[1:-1]:
             q, bar = positions[i]
             if bar != positions[anchors[-1]][1] and positions[anchors[-1]][0] < q < positions[last][0]:
@@ -233,19 +255,44 @@ def _reference_times(times, positions, indices, by_bar):
         left, right = anchors[segment:segment + 2]
         a, b = positions[left][0], positions[right][0]
         reference[i] = times[right] if q == b else times[left] + (times[right] - times[left]) * (q - a) / (b - a)
-    return reference
+    return reference, None
+
+
+def analyze_score_take(events_json, matches_json):
+    """Measure one original take at its independently matched score notes."""
+    events = sorted(json.loads(events_json), key=itemgetter("t"))
+    notes, _ = _reconstruct(events)
+    matches = json.loads(matches_json)  # score index, strike index, written quarter
+    positions = {p: (q,) for _, p, q in matches}
+    expected, fit = _reference_times([note["onset"] for note in notes], positions,
+                                     list(positions), "fit")
+    # A line through two strikes has no independent timing information.
+    points = []
+    for s, p, _ in matches:
+        note = notes[p]
+        ref = expected.get(p)
+        points.append({"score": s, "strike": p, "onset": note["onset"],
+                       "velocity": note["velocity"],
+                       "duration": None if note.get("open") else note["duration"],
+                       "expected_ms": ref,
+                       "deviation_ms": note["onset"] - ref if fit and len(matches) > 2 else None})
+    return json.dumps({"points": points, "fit": fit, "strikes": len(notes)}, separators=(",", ":"))
 
 
 def _score_timing(times, positions, start, end, control, progress, info):
     """Use a fixed score clock for every gain, including the unmodified lane."""
     matched = [i for i, point in enumerate(positions) if point is not None]
-    by_bar = control.get("reference") == "bars"
-    expected = _reference_times(times, positions, matched, by_bar)
+    mode = control.get("reference")
+    if mode not in ("fit", "bars"):
+        mode = "span"
+    expected, fit = _reference_times(times, positions, matched, mode)
     inside = [i for i in matched if start <= i < end]
-    local = expected if inside == matched else _reference_times(times, positions, inside, by_bar)
-    expected.update(local)
-    info["timing"] = {"reference": "bars" if by_bar else "span", "matched": len(expected),
-                      "adjustable": len(local) > 2}
+    local = expected
+    if inside != matched:
+        local, fit = _reference_times(times, positions, inside, mode)
+        expected.update(local)
+    info["timing"] = {"reference": mode, "matched": len(expected), "fit": fit,
+                      "adjustable": len(local) > 2, "local_matches": len(local)}
     info["limited"]["microtiming"] = 0
     timing = {i: (ref, times[i] - ref) for i, ref in expected.items()}
     curve = control.get("curve") or {}
@@ -253,21 +300,25 @@ def _score_timing(times, positions, start, end, control, progress, info):
         return times, timing
 
     targets = {}
-    for i in inside[1:-1]:
+    # A fitted line leaves genuine residuals at the two ends of the passage.
+    for i in (inside if mode == "fit" else inside[1:-1]):
         ref, delta = timing[i]
         gain = _gain_at(curve, progress(i)) if curve.get("enabled") else control.get("gain", 1)
         if gain != 1 and abs(delta) > TIME_EPSILON_MS:
             targets[i] = ref + _clamp(gain, 0, 5) * delta
 
-    # Reserve room before the next fixed strike, including extras and passage
-    # endpoints. A collision may shorten a shift but must never reverse it.
+    # Reserve room before the next fixed strike, including extras and notes
+    # outside the passage. A collision may shorten a shift but never reverse it.
     upper = {}
     for i in reversed(targets):
-        following = upper.get(i + 1, times[i + 1])
-        upper[i] = min(max(times[i], targets[i]), following - _strike_gap(i, times, positions))
+        limit = max(times[i], targets[i])
+        if i + 1 < len(times):
+            following = upper.get(i + 1, times[i + 1])
+            limit = min(limit, following - _strike_gap(i, times, positions))
+        upper[i] = limit
     result = times.copy()
     for i, target in targets.items():
-        lower = result[i - 1] + _strike_gap(i - 1, times, positions)
+        lower = result[i - 1] + _strike_gap(i - 1, times, positions) if i else 0
         result[i] = _clamp(target, lower, max(lower, upper[i]))
         if abs(result[i] - target) > TIME_EPSILON_MS:
             info["limited"]["microtiming"] += 1
@@ -374,6 +425,8 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection, positi
     def retime(t):
         i = bisect_right(times, t)
         if i == 0:
+            if times and times[0] > 0 and shifts[0]:
+                return t * (times[0] + shifts[0]) / times[0]
             return t
         if i == len(times):
             return t + shifts[-1]

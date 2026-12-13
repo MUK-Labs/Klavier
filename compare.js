@@ -1,3 +1,5 @@
+import { TakeComparison } from "./takes.js";
+
 const $ = id => document.getElementById(id);
 const selectors = ["A", "B"].map(key => $("compare" + key));
 const metrics = {
@@ -43,13 +45,16 @@ function tickScale(points) {
 }
 
 export class Comparison {
-  constructor(worker, load, examples) {
+  constructor(worker, load, examples, download) {
     this.worker = worker;
     this.load = load;
     this.examples = examples;
     this.id = 0;
     this.measure = "velocity";
     this.choices = [];
+    this.takes = new TakeComparison(worker, examples, download);
+    $("pairMode").onclick = () => this.setMultiple(false);
+    $("takesMode").onclick = () => this.setMultiple(true);
     selectors.forEach(select => select.onchange = () => this.compare());
     $("compareSwap").onclick = () => {
       [selectors[0].value, selectors[1].value] = [selectors[1].value, selectors[0].value];
@@ -95,6 +100,15 @@ export class Comparison {
 
   get active() { return !$("compareView").hidden; }
 
+  setMultiple(multiple) {
+    $("pairView").hidden = multiple;
+    $("takesView").hidden = !multiple;
+    $("pairMode").setAttribute("aria-pressed", String(!multiple));
+    $("takesMode").setAttribute("aria-pressed", String(multiple));
+    if (multiple) this.takes.draw();
+    else this.draw();
+  }
+
   setView(open) {
     $("compareView").hidden = !open;
     $("performanceView").hidden = open;
@@ -103,33 +117,36 @@ export class Comparison {
     document.body.classList.toggle("comparing", open);
   }
 
-  async open(current) {
+  async open(current, reference) {
     this.setView(true);
+    $("takesMode").disabled = true;
+    $("compareStorage").hidden = true;
+    $("compareSwap").disabled = true;
+    for (const select of selectors) select.disabled = true;
     this.notice("Loading saved performances…", false);
     const id = ++this.id;
-    let sessions;
-    try {
-      sessions = await this.load();
-    } catch {
-      this.notice("Saved sessions could not be opened in this browser.");
-      return;
-    }
+    const sessions = await this.load().catch(() => null);
     if (!this.active || id !== this.id) return;
+    $("compareStorage").hidden = sessions !== null;
     const choices = [], edits = [];
-    for (const take of sessions) {
+    for (const take of sessions ?? []) {
       const name = take.title + " · " + new Date(take.createdAt).toLocaleString();
       const tailMs = take.settings?.tailMs ?? 0;
-      choices.push({ id: take.id, name, events: take.events, tailMs });
+      choices.push({ id: take.id, name, events: take.events, tailMs, reference: take.scoreReference });
       if (take.analysis?.edited_events) {
         edits.push({ id: take.id + "-edit", name: name + " · Saved variation", events: take.analysis.edited_events, tailMs });
       }
     }
     if (current) {
       const original = choices.findIndex(t => t.id === current.id);
-      if (original >= 0) choices.unshift(...choices.splice(original, 1));
-      else choices.unshift({ ...current, id: "timeline" });
+      if (original >= 0) {
+        const [saved] = choices.splice(original, 1);
+        choices.unshift({ ...saved, current: true });
+      } else choices.unshift({ ...current, reference, id: "timeline", current: true });
       if (current.edited) edits.unshift({ ...current, id: "live-edit", name: current.name + " · Variation", events: current.edited });
     }
+    $("takesMode").disabled = false;
+    this.takes.load(choices, reference);
     this.choices = choices.concat(edits);
     const previous = selectors.map(select => select.value);
     this.populate(previous.every(id => this.choices.some(t => t.id === id)) ? previous : []);
@@ -137,6 +154,7 @@ export class Comparison {
 
   close() {
     this.id++;
+    this.takes.close();
     this.data = this.points = null;
     this.choices = [];
     this.setView(false);
@@ -190,7 +208,7 @@ export class Comparison {
   }
 
   draw(print = false) {
-    if (!this.active || !this.data) return;
+    if (!this.active || $("pairView").hidden || !this.data) return;
     const key = $("compareUnit").value || this.measure;
     const [title, description, unit] = metrics[key];
     const timed = ["pace", "interval", "density"].includes(key);

@@ -85,6 +85,7 @@ function createControls() {
         <select id="microtimingAxis" aria-label="Score tempo reference">
           <option value="span">Whole span</option>
           <option value="bars">By bar</option>
+          <option value="fit">Best-fit tempo</option>
         </select>
       </label>` :
       `<label class="axis-label"><span>${axis.label}</span>
@@ -195,12 +196,15 @@ function updateControls() {
   $("microtimingCurve").disabled = !available && !controls.microtiming?.curve?.enabled;
   $("timingKey").hidden = !timing;
   if (timing) {
+    const tempo = timing.fit ? "Best fit · " + timing.fit.bpm.toFixed(2) + " BPM across " +
+      timing.local_matches + " matched strikes, including both ends." :
+      timing.reference === "bars" ? "The first matched strike in each new bar helps set the tempo." :
+      "The first and last matched strikes set the tempo.";
     $("timingReference").textContent = !timing.matched ? "Match at least two distinct score positions." :
       !available ? "Choose a longer passage with at least three matched strikes." :
-      (timing.reference === "bars" ? "The first matched strike in each new bar helps set the tempo." :
-        "The first and last matched strikes set the tempo.") + " Faint dots show deviations at 1×.";
+      tempo + " Faint dots show deviations at 1×.";
     const count = state.analysis.edits.limited.microtiming;
-    $("timingLimit").textContent = count ? count + " limited to preserve strike order." : "";
+    $("timingLimit").textContent = count ? count + " limited to keep strikes ordered and within the recording." : "";
   }
   const limited = Object.values(state.analysis?.edits?.limited || {}).reduce((a, b) => a + b, 0);
   $("limitNote").textContent = limited ? `${limited} adjustment${limited === 1 ? "" : "s"} limited.` : "";
@@ -236,10 +240,11 @@ const scores = new ScorePanel(worker, download, () => {
   updateControls();
   scheduleAnalysis();
 });
-const comparison = new Comparison(worker, getSessions, () => [
+const comparison = new Comparison(worker, getSessions, (multiple = false) => [
   { id: "example-a", name: "Example · Take A", events: demoEvents(), demo: true },
-  { id: "example-b", name: "Example · Take B", events: demoEvents(true), demo: true },
-]);
+  { id: "example-b", name: "Example · Take B", events: demoEvents("B"), demo: true },
+  ...(multiple ? [{ id: "example-c", name: "Example · Take C", events: demoEvents("C"), demo: true }] : []),
+], download);
 const grid = new VariationGrid(measures, worker, {
   pick(play) {
     stopPlayback();
@@ -289,10 +294,11 @@ $("compareTab").onclick = () => {
   if (comparison.active) return;
   if (grid.active) showTimeline();
   stopPlayback();
-  comparison.open(state.sessionReady ? {
+  // The original is available while score timing or a variation is recalculating.
+  comparison.open(state.events.length ? {
     id: state.currentSessionId, name: $("sessionTitle").value + " · Timeline",
-    events: state.events, tailMs: state.tailMs, edited: state.analysis.edited_events,
-  } : null);
+    events: state.events, tailMs: state.tailMs, edited: state.sessionReady ? state.analysis.edited_events : null,
+  } : null, scores.reference);
 };
 $("gridTab").onclick = () => {
   if (comparison.active) showTimeline();
@@ -304,6 +310,7 @@ $("gridTab").onclick = () => {
 };
 
 worker.onmessage = (e) => {
+  if (e.data.type === "take" || e.data.type === "takeScore") return comparison.takes.receive(e.data);
   if (e.data.type === "score" || e.data.type === "align") return scores.receive(e.data);
   if (e.data.type === "compare") return comparison.receive(e.data);
   if (e.data.type === "grid") return grid.receive(e.data);
@@ -705,14 +712,19 @@ function clearSession(keepControls = false, demo = false) {
   drawAll(null);
 }
 
-function demoEvents(alternate = false) {
+function demoEvents(variant = "A") {
   const events = [];
   let t = 0;
   const phrase = [60, 62, 64, 65, 67, 69, 67, 65, 64, 62, 60];
+  const alternate = variant === "B";
+  // A missed A and an extra B♭ demonstrate independent alignment in Compare.
+  if (variant === "C") phrase[5] = 70;
   phrase.forEach((pitch, i) => {
     const arch = 1 - Math.abs((i - (phrase.length - 1) / 2) / ((phrase.length - 1) / 2));
-    const velocity = alternate ? [56, 68, 78, 71, 84, 89, 98, 91, 73, 57, 44][i] : Math.round(50 + 55 * arch);
-    const io = alternate ? [610, 570, 620, 560, 450, 490, 530, 585, 680, 860, 710][i] :
+    const velocity = variant === "C" ? Math.round(62 + 28 * arch) :
+      alternate ? [56, 68, 78, 71, 84, 89, 98, 91, 73, 57, 44][i] : Math.round(50 + 55 * arch);
+    const io = variant === "C" ? [510, 485, 490, 510, 525, 515, 460, 480, 520, 610, 690][i] :
+      alternate ? [610, 570, 620, 560, 450, 490, 530, 585, 680, 860, 710][i] :
       520 + 180 * Math.pow(Math.abs(i - 5) / 5, 1.8);
     const duration = io * (alternate ? 0.92 - 0.22 * Math.sin(i) : 0.78 + 0.28 * arch);
     events.push({ t, data: [0x90, pitch, velocity] });

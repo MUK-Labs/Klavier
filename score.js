@@ -1,10 +1,21 @@
-import { pitchName } from "./alignment.mjs";
+import { pitchName, recordedStrikes } from "./alignment.mjs";
 import { setScoreMap } from "./timeline.js";
 
 const $ = id => document.getElementById(id);
 const pageSize = 10;
 const display = value => value == null ? "—" : +value.toFixed(3);
 const status = (s, p) => s == null ? "Extra" : p == null ? "Unplayed" : "Matched";
+
+export async function demoScore() {
+  const response = await fetch("./demo.musicxml" + new URL(import.meta.url).search);
+  if (!response.ok) throw Error("Could not load the example score.");
+  return response.blob();
+}
+
+export async function scoreBytes(file) {
+  if (file.size > 16 * 1024 * 1024) throw Error("Choose a score smaller than 16 MB.");
+  return new Uint8Array(await file.arrayBuffer());
+}
 
 export class ScorePanel {
   importId = 0;
@@ -24,11 +35,7 @@ export class ScorePanel {
       if (file) this.read(file.name, () => file);
       event.target.value = "";
     };
-    $("demoScore").onclick = () => this.read("Demo phrase.musicxml", async () => {
-      const response = await fetch("./demo.musicxml" + new URL(import.meta.url).search);
-      if (!response.ok) throw Error("Could not load the example score.");
-      return response.blob();
-    });
+    $("demoScore").onclick = () => this.read("Demo phrase.musicxml", demoScore);
     $("removeScore").onclick = () => this.attach(null);
     $("reviewScore").onclick = () => {
       this.review($("scoreReview").hidden);
@@ -57,9 +64,7 @@ export class ScorePanel {
     this.message("Reading " + name + "…");
     this.importName = name;
     try {
-      const file = await getFile();
-      if (file.size > 16 * 1024 * 1024) throw Error("Choose a score smaller than 16 MB.");
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const bytes = await scoreBytes(await getFile());
       if (id === this.importId) this.worker.postMessage({ type: "score", id, bytes }, [bytes.buffer]);
     } catch (error) {
       if (id === this.importId) this.message(error.message, true);
@@ -161,8 +166,7 @@ export class ScorePanel {
       (score.notes.length === 1 ? " note" : " notes") + " total";
     $("scoreDetails").hidden = $("exportAlignment").disabled = $("scoreIssues").disabled = true;
     if (this.events && !this.played.length) {
-      this.played = this.events.filter(({ data }) => (data[0] & 0xf0) === 0x90 && data[2] > 0)
-        .map(({ t, data }) => ({ onset: t, pitch: data[1] })).sort((a, b) => a.onset - b.onset);
+      this.played = recordedStrikes(this.events);
     }
     if (!this.played.length) {
       $("scoreStatus").textContent = this.events ? "No played notes in this take." :

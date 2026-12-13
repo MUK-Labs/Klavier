@@ -87,11 +87,30 @@ deviation_ms      = displayed_onset − expected_ms
 
 Whole span anchors the first and last matched strikes. By bar adds the first matched strike in each new bar strictly between those written positions. Selecting a passage refits the reference inside it. The rest of the lane uses the full take’s reference. Changing the reference changes what counts as a deviation. A gradual accelerando can appear as a large deviation under Whole span even if the player follows a steady pulse within each bar.
 
+**Best-fit tempo** estimates a single straight line by least squares over the matched strikes. Written quarter-note positions allow the same method to work for an evenly spaced scale or a passage with rests and uneven subdivisions.
+
+```text
+ms_per_quarter = Σ((q − mean(q)) × (t − mean(t))) / Σ((q − mean(q))²)
+intercept_ms   = mean(t) − ms_per_quarter × mean(q)
+expected_ms    = intercept_ms + ms_per_quarter × q
+quarter_bpm    = 60000 / ms_per_quarter
+```
+
+The fit requires at least two distinct written positions and a positive slope. The first and last strikes can both have nonzero residuals. The fit absorbs the average tempo and starting offset. A ritardando, a pause or one unusually long delay can still influence the whole pattern. A residual measures departure from the chosen pulse and can reflect intentional phrasing.
+
 Each chord tone contributes its own observation at the same written position. The lane’s RMS is the square root of the mean of squared displayed deviations across matched strikes, including anchors. This gives denser chords more weight. Extra and unplayed notes contribute no observations. The gain operates on individual strikes and can change the chord groups used by the score-free descriptors. The app preserves strike order, allows written chord tones to coincide and reports constrained shifts in `edits.limited.microtiming`.
+
+## Repeated takes of one score
+
+Each recording is aligned independently, using its original strikes and the same written bar range. Each take gets its own best-fit line. Timing comparisons require at least three matched strikes and a valid fit. Velocity remains available for sparse matches. Key length requires a recorded release. All measurements are joined by the written note index, keeping repeated pitches and separate chord tones distinct.
+
+The mean signed timing residual at a note estimates the timing tendency shared across repetitions. The interquartile range (IQR) describes how much the values vary between repetitions. For a sorted sample of size `n`, each quartile is interpolated at zero-based index `(n − 1) × p`, with `p` equal to 0.25 or 0.75. IQR is the upper quartile minus the lower quartile. Missing measurements are omitted, so the set of contributing takes can vary by note. The chart reports the count and leaves IQR blank for fewer than two observations. With few repetitions these estimates are descriptive and can be sensitive to a single take.
+
+Low coverage is flagged when matches account for less than 60% of the larger of the written and played note counts. The warning leaves measured values in the statistics. Check the alignment and deselect unrelated takes before interpreting the profiles.
 
 ## Comparing two takes
 
-Compare uses matched notes across the entire performance. It excludes leading silence and the release tail when computing relative position. For take `k`, position is `r_k = (onset − first onset) / (last onset − first onset)`. If all onsets coincide, position is 0.5. Both values in a pair are displayed at `(r_A + r_B) / 2`.
+The score-free **Two takes** mode uses matched notes across the entire performance. It excludes leading silence and the release tail when computing relative position. For take `k`, position is `r_k = (onset − first onset) / (last onset − first onset)`. If all onsets coincide, position is 0.5. Both values in a pair are displayed at `(r_A + r_B) / 2`.
 
 Attack boundaries must occur at the same note index in both takes. This allows a rolled chord to occupy a single comparison interval even if one performance spreads the notes beyond the grouping threshold. Matching uses pitch within these groups and preserves strike order between distinct attacks. This method assumes the same musical material. It cannot resolve insertions, missing notes or substitutions.
 

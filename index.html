@@ -16,7 +16,7 @@
   </style>
   <script>
     // Keep the static Pages release together, including nested module imports.
-    const release = "0.3.1";
+    const release = "0.4.0";
     const pageUrl = new URL(location.href);
     const retry = pageUrl.searchParams.has("retry");
     const assetQuery = "?v=" + release + (retry ? "&retry=" + Date.now() : "");
@@ -34,7 +34,7 @@
 
     const modules = ["app.js", "timeline.js", "selection.js", "variation-grid.js", "blind-test.js",
       "compare.js", "gain-curves.js", "score.js", "alignment.mjs", "midi.mjs", "playback.mjs",
-      "passage.mjs", "variations.mjs"];
+      "passage.mjs", "variations.mjs", "takes.js", "take-data.mjs"];
     const map = document.createElement("script");
     map.type = "importmap";
     map.textContent = JSON.stringify({
@@ -130,6 +130,12 @@
     </section>
 
     <section id="compareView" hidden aria-label="Compare performances">
+      <div class="segmented" id="compareModes" role="group" aria-label="Comparison mode">
+        <button id="pairMode" aria-pressed="true" aria-controls="pairView">Two takes</button>
+        <button id="takesMode" aria-pressed="false" aria-controls="takesView">Multiple takes</button>
+      </div>
+      <p id="compareStorage" role="alert" hidden>Saved sessions could not be opened in this browser.</p>
+      <div id="pairView">
       <div class="compare-tools">
         <div class="compare-sources">
           <label><span>A</span><select id="compareA" aria-label="Performance A"></select></label>
@@ -182,6 +188,76 @@
           <p id="compareDetailNote"></p>
         </div>
       </article>
+      </div>
+
+      <div id="takesView" hidden>
+        <div class="compare-tools">
+          <div class="take-sources">
+            <label>Shared score <select id="takeScore"></select></label>
+            <button id="takeImport">Import score</button>
+            <input id="takeFile" type="file" accept=".musicxml,.xml,.mxl,.mid,.midi" hidden />
+            <label>From bar <select id="takeFrom"></select></label>
+            <label>To bar <select id="takeTo"></select></label>
+            <button id="takeExample">Try 3 demo takes</button>
+          </div>
+          <details id="takeChooser" open>
+            <summary><strong id="takeCount">Choose takes</strong> · Original recordings</summary>
+            <div class="take-actions">
+              <span>Each take is matched to the chosen score and bars. Saved variations are excluded.</span>
+              <button id="takeAll">Select all</button>
+              <button id="takeNone">Clear selection</button>
+            </div>
+            <div id="takeList"></div>
+          </details>
+          <div class="take-actions">
+            <span id="takeStatus" role="status"></span>
+            <button id="takeAnalyze" disabled>Analyze takes</button>
+          </div>
+        </div>
+        <div id="takeResults" hidden>
+          <div class="compare-options compare-tools">
+            <div class="segmented" id="takeMetrics" role="group" aria-label="Score measurement">
+              <button data-key="deviation_ms" aria-pressed="true">Timing Δ</button>
+              <button data-key="velocity" aria-pressed="false">Velocity</button>
+              <button data-key="duration" aria-pressed="false">Key length</button>
+            </div>
+            <div class="button-row">
+              <button id="takeExport">Export CSV</button>
+              <button id="takePrint">Print / Save PDF</button>
+            </div>
+          </div>
+          <article id="takePaper">
+            <div class="paper-topline">
+              <span>Expressive Performance Lab</span>
+              <span id="takeCaption"></span>
+            </div>
+            <div class="paper-heading">
+              <div><h2 id="takeTitle"></h2><p id="takeDescription"></p></div>
+              <span id="takeMean"><span class="sample-line"></span>Mean across takes</span>
+            </div>
+            <p id="takeWarning" role="status" hidden></p>
+            <svg id="takeChart" role="img" aria-labelledby="takeTitle takeDescription" tabindex="0"
+              aria-description="Use the left and right arrow keys to inspect individual notes."></svg>
+            <div class="take-inspect">
+              <button id="takePrev" aria-label="Previous score note">←</button>
+              <button id="takeNext" aria-label="Next score note">→</button>
+              <strong id="takeNote" aria-live="polite"></strong>
+              <span id="takeStats" aria-live="polite"></span>
+            </div>
+            <div class="take-table">
+              <table>
+                <thead><tr><th>Recording</th><th>Matched</th><th>Unplayed</th><th>Extra</th>
+                  <th>Fit BPM</th><th>RMS Δ (ms)</th><th id="takeValue">At note</th></tr></thead>
+                <tbody id="takeRows"></tbody>
+              </table>
+            </div>
+            <div class="paper-notes">
+              <p>Each take has its own best-fit tempo. The horizontal axis follows the score in quarter notes. RMS Δ summarizes the size of timing deviations across matched strikes.</p>
+              <p>Gaps indicate missing values. The mean uses available takes. IQR is the spread of the middle 50%.</p>
+            </div>
+          </article>
+        </div>
+      </div>
     </section>
 
     <section id="gridView" hidden aria-label="Synthetic variations">
@@ -471,7 +547,8 @@
       <p><strong>Velocity</strong> averages MIDI key strikes. <strong>Pace</strong> uses the median interval between distinct attacks as a BPM proxy. <strong>Articulation</strong> compares note length with time to the next attack. A ratio below 1 means a gap and above 1 means overlap. <strong>Density</strong> counts note starts per second in the smoothing window.</p>
       <p><strong>Variability</strong> shows the change in each curve per second, measured every 200 ms. The dashed line marks zero. Gaps indicate missing measurements.</p>
       <p>Each edit starts from the recording. The pace axis sets an interval of 60,000 ms divided by BPM. Articulation edits note lengths in milliseconds. Density edits the number of notes in an attack divided by seconds to the next attack. Clear either of the last two axis fields to use the first recorded value again.</p>
-      <p>With a score, <strong>Timing Δ</strong> shows how early or late each matched note falls in milliseconds. Hover or play to read a strike. At rest, RMS summarizes the size of the deviations across the take. <strong>Microtiming</strong> scales these deviations from 0× (written rhythm) through 1× (as played) to 5×. Whole span keeps the time between the first and last matched strikes. By bar also holds the first matched strike of each intermediate bar. Extra notes stay in place.</p>
+      <p>With a score, <strong>Timing Δ</strong> shows how early or late each matched note falls in milliseconds. Hover or play to read a strike. At rest, RMS summarizes the size of the deviations across the take. <strong>Microtiming</strong> scales these deviations from 0× (written rhythm) through 1× (as played) to 5×. Whole span keeps the time between the first and last matched strikes. By bar also holds the first matched strike of each intermediate bar. Best-fit tempo estimates a steady pulse from all matched notes, so both ends can be early or late. Extra notes stay in place.</p>
+      <p>Use <strong>Compare → Multiple takes</strong> to line up original recordings with one score. Each take gets its own best-fit tempo. Select a point or use the arrow keys to inspect each written note across takes.</p>
       <p>Drag on the timeline to vary a passage. Adjust either handle with the mouse or arrow keys. The highlight follows the selected notes as their timing changes. The automatic axes follow the first selected note and first complete interval. Pace and density need two full attacks and shift later notes together. Microtiming needs at least three matched strikes spanning two or more score positions.</p>
       <p>Play defaults to the selection. Choose <strong>Whole take</strong> to hear it in context, or <strong>Loop</strong> to repeat either range. Adjust the variation controls or switch between <strong>Original</strong> and <strong>Variation</strong> as you listen. Space plays, pauses or resumes. Esc stops playback. Exports include the whole take.</p>
       <p><strong>Record</strong> arms the input. Start with Space or the first incoming MIDI message, then press Space to finish. Esc cancels arming.</p>

@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 
-from analyzer import analyze_events, prepare_variations
+from analyzer import analyze_events, analyze_score_take, prepare_variations
 
 
 def recording(times, length=85):
@@ -28,7 +28,89 @@ def onsets(result):
     return [n["onset"] for n in result["notes"]]
 
 
+class ScoreTakeTests(unittest.TestCase):
+    def test_independent_tempos_offsets_and_uneven_subdivisions(self):
+        matches = [[2, 0, 5], [3, 1, 5.5], [4, 2, 7], [5, 3, 8]]
+        for origin, period in [(100, 500), (810, 750)]:
+            times = [origin + (q - 5) * period for _, _, q in matches]
+            take = json.loads(analyze_score_take(json.dumps(recording(times)), json.dumps(matches)))
+            self.assertAlmostEqual(take["fit"]["bpm"], 60000 / period)
+            for point in take["points"]:
+                self.assertAlmostEqual(point["deviation_ms"], 0)
+                self.assertEqual(point["duration"], 85)
+
+    def test_reversed_chord_and_extra_strike_use_same_reference_as_timeline(self):
+        times = [30, 505, 526, 630, 1575]
+        matches = [[3, 0, 0], [4, 2, 1], [5, 1, 1], [7, 4, 3]]
+        events = recording(times)
+        take = json.loads(analyze_score_take(json.dumps(events[::-1]), json.dumps(matches)))
+        timeline = render(times, [0, 1, 1, None, 3], 1, reference="fit")
+        self.assertEqual(take["strikes"], 5)
+        self.assertEqual([p["score"] for p in take["points"]], [3, 4, 5, 7])
+        self.assertEqual([p["velocity"] for p in take["points"]], [61, 63, 62, 65])
+        for point in take["points"]:
+            note = timeline["notes"][point["strike"]]
+            for key in ("expected_ms", "deviation_ms", "duration", "onset"):
+                self.assertAlmostEqual(point[key], note[key])
+
+    def test_sparse_take_has_no_false_zero_deviations_or_invented_release(self):
+        events = json.dumps(recording([100, 500, 930])[:-1])
+        for matches in [[], [[0, 0, 1], [1, 2, 3]], [[0, 0, 1], [1, 1, 1], [2, 2, 1]]]:
+            take = json.loads(analyze_score_take(events, json.dumps(matches)))
+            self.assertTrue(all(p["deviation_ms"] is None for p in take["points"]))
+            if matches:
+                self.assertIsNone(take["points"][-1]["duration"])
+                self.assertEqual(take["points"][-1]["velocity"], 63)
+
+
 class MicrotimingTests(unittest.TestCase):
+    def test_best_fit_measures_phrase_final_delay_instead_of_anchoring_it(self):
+        q = [i / 4 for i in range(15)]
+        times = [125 * i for i in range(15)]
+        times[-1] += 40
+        take = render(times, q, 1, reference="fit")
+        self.assertIsNone(take["edited_events"])
+        self.assertAlmostEqual(take["edits"]["timing"]["fit"]["ms_per_quarter"], 504)
+        residuals = [n["deviation_ms"] for n in take["notes"]]
+        self.assertAlmostEqual(residuals[-1], 30 + 1 / 3)
+        self.assertAlmostEqual(residuals[7], -8 / 3)
+        self.assertAlmostEqual(sum(residuals), 0)
+        self.assertAlmostEqual(sum(a * b for a, b in zip(q, residuals)), 0)
+        flat = render(times, q, 0, reference="fit")
+        self.assertEqual(onsets(flat)[0], 0)
+        self.assertEqual(flat["edits"]["limited"]["microtiming"], 1)
+        self.assertAlmostEqual(onsets(flat)[-1], times[-1] - residuals[-1])
+        wide = render(times, q, 2, reference="fit")
+        self.assertAlmostEqual(onsets(wide)[0], residuals[0])
+        self.assertAlmostEqual(onsets(wide)[-1], times[-1] + residuals[-1])
+
+    def test_best_fit_selection_uses_written_positions_and_preserves_surroundings(self):
+        times = [10, 500, 780, 1480, 1860, 2600]
+        quarters = [0, 5, 5.5, 7, None, 10]
+        selection = {"firstNote": 1, "endNote": 5}
+        result = render(times, quarters, 0, selection, reference="fit")
+        fit = result["edits"]["timing"]["fit"]
+        self.assertEqual(result["edits"]["timing"]["local_matches"], 3)
+        self.assertEqual([onsets(result)[i] for i in (0, 4, 5)], [10, 1860, 2600])
+        for i in (1, 2, 3):
+            self.assertAlmostEqual(onsets(result)[i], fit["intercept_ms"] + quarters[i] * fit["ms_per_quarter"])
+            self.assertNotEqual(onsets(result)[i], times[i])
+        renderer = prepare_variations(json.dumps(recording(times)), json.dumps(selection), 0, 70,
+                                      json.dumps(score(quarters)))
+        cell = json.loads(renderer('{"microtiming":{"reference":"fit","gain":0}}', True))
+        self.assertEqual(cell["edited_events"], result["edited_events"])
+
+    def test_best_fit_constraints_at_both_sides_of_a_passage(self):
+        times = [200, 201, 990, 1000, 1001]
+        result = render(times, [0, 1, 2, 3, 4], 5, {"firstNote": 1, "endNote": 4}, reference="fit")
+        self.assertEqual(onsets(result)[0:2], [200, 201])
+        self.assertEqual(onsets(result)[-1], 1001)
+        self.assertEqual(onsets(result), sorted(onsets(result)))
+        for q in [[1, 1, 1], [1, None, None]]:
+            take = render([0, 10, 25], q, 0, reference="fit")
+            self.assertIsNone(take["edits"]["timing"]["fit"])
+            self.assertIsNone(take["edited_events"])
+
     def test_subdivisions_and_rests_use_written_quarters_with_leading_silence(self):
         times = [120, 630, 865, 1112, 2120]
         quarters = [7, 8, 8.5, 9, 11]

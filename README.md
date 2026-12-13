@@ -2,7 +2,7 @@
 
 A static, local-first web application for live MIDI visualization aimed at expressive-performance pedagogy and artistic research.
 
-## v0.3 features
+## v0.4 features
 
 - Web MIDI recording triggered by Space or the first incoming MIDI message
 - MIDI output with pause, resume and looping for a whole take or a selected passage
@@ -22,7 +22,7 @@ A static, local-first web application for live MIDI visualization aimed at expre
 - Four score-free variation controls, individual resets and a draggable timeline selection
 - **Timing Δ** lane and **Microtiming** gain from 0× to 5× with an aligned score
 - Optional time curves for each gain, with points, freehand drawing and presets
-- Print-ready **Compare** charts for two performances of the same notes
+- Print-ready **Compare** charts for two performances or multiple takes aligned to one score
 - **Variation grid** for hearing synthetic alternatives along one or two measurements
 - **Blind test** for comparing a randomized subset of the grid by ear
 - Automatic local session persistence in IndexedDB when recording stops
@@ -66,10 +66,11 @@ Under **Shape variation**, choose how **Microtiming** determines the expected on
 
 - **Whole span** (default) holds the first and last matched strikes in place and interpolates between them using written quarter-note positions. Rests and unequal subdivisions keep their written proportions. Broad tempo changes contribute to the deviations in this mode.
 - **By bar** also anchors the first matched strike in each new bar between those endpoints. This keeps changes of tempo across bars while you vary the timing within them.
+- **Best-fit tempo** estimates a steady quarter-note pulse and a starting offset using all matched strikes. The fitted BPM appears below the timeline. Both the first and last strike can be early or late, so a delayed final note remains visible. Each tone of a chord counts separately.
 
 The formula is `expected onset + gain × (played onset − expected onset)`. At **0×** the notes follow the written rhythm, including simultaneous chord tones. At **1×** you hear the take as played. At **5×** a note 12 ms early plays 60 ms early. Faint dots show each strike’s deviation at 1×. **Review alignment** shows the displayed deviation. The alignment CSV and JSON also include the expected onset and the deviation before scaling.
 
-With a selection, the reference fits its first and last matched strikes. The rest of the take keeps its timing. Editing needs at least three matched strikes spanning two distinct score positions. Unmatched strikes stay in place. If notes would cross, the app limits the shifts and reports how many it limited. Note lengths are preserved subject to release order, and pedal messages follow the retimed notes.
+With a selection, the app recalculates the chosen reference for that passage. The rest of the take keeps its timing. Editing needs at least three matched strikes spanning two distinct score positions. Unmatched strikes stay in place. If notes would cross or move before time zero, the app limits the shifts and reports how many it limited. Note lengths are preserved subject to release order, and pedal messages follow the retimed notes.
 
 If you also change pace or density, those edits set the timing before microtiming is applied. You can use microtiming as either axis of a **Variation grid** and audition those cells in a **Blind test**.
 
@@ -141,13 +142,25 @@ Different cells can sound identical when a passage has little variation or too f
 
 ## Compare two performances
 
-Open **Compare** and choose performances A and B. The selectors list saved recordings, available saved variations and the current timeline. If you have no recordings yet, **Try an example** opens two demo interpretations without saving them.
+Open **Compare → Two takes** and choose performances A and B. The selectors list saved recordings, available saved variations and the current timeline. If you have no recordings yet, **Try an example** opens two demo interpretations without saving them.
 
 The takes must contain the same pitches in the same order. Strikes within a chord can arrive in a different order. The chart aligns each matched note at the mean of its two relative positions from first to last strike. The original MIDI stays unchanged. A mismatch displays a message in place of a chart.
 
 Choose **Velocity** for note-on values, **Pace** for the BPM proxy or attack intervals, **Articulation** for note lengths or the duration ratio, and **Density** for notes per second at each attack. Timing measurements use the actual intervals in each take before alignment. The last attack has no outgoing interval.
 
 Hover, tap or use the arrow keys on the chart to inspect values. **Detail** offers moving averages of 5, 11 or 25 points. The means and mean absolute difference always use the individual matched values. **Print / Save PDF** opens the browser print dialog with a landscape A4 chart.
+
+## Compare multiple takes against one score
+
+Open **Compare → Multiple takes → Try 3 demo takes** for an example. At note 6, one take plays a different pitch. Its line breaks there and the mean uses the other two takes.
+
+1. Choose a **Shared score** from the timeline or a saved session, or use **Import score** here. Set **From bar** and **To bar** to the passage you want to study.
+2. Select two or more original recordings and click **Analyze takes**. You can include a take recorded without a score. The current timeline is listed once, even if it is already saved. The comparison leaves sessions and their score assignments unchanged.
+3. Check **Matched**, **Unplayed** and **Extra** for each recording. The app aligns each complete take independently to the chosen bars. Strikes outside the matched passage also count as extras. For repeated material, check that the intended occurrence is matched.
+4. Choose **Timing Δ**, **Velocity** or **Key length**. Timing uses a separate best-fit tempo for each original recording, independent of timeline edits. A steady performance at another tempo can therefore have the same timing profile. Key length measures the time from press to release in milliseconds.
+5. Hover, tap or step through the score with the arrows. The table shows each take’s value for the same written note. The bold line shows the mean of available values. **IQR** summarizes the spread of the middle half of the takes at that note. A dash indicates missing data. At least two values are needed for IQR.
+
+**Export CSV** includes all three measurements and match status for every written note in every selected take. Note and strike numbers start at 1. **Print / Save PDF** prints the current chart and the per-take table.
 
 ## Play through MIDI out
 
@@ -251,6 +264,7 @@ Canvas visualizations
 - `demo.musicxml` — written version of the demo phrase
 - `gain-curves.js` and `gain-curves.css` — time-dependent gain editor
 - `compare.js` and `compare.css` — two-take charts and print layout
+- `takes.js` and `take-data.mjs` — shared-score comparison, per-note statistics and CSV export
 - `variations.mjs` — gain sampling, grid combinations, blind test draws and timeline control values
 - `blind-test.js` — test setup, lettered listening buttons and identity reveal
 - `variation-grid.js` and `variation-grid.css` — synthetic variations, previews and audition controls
