@@ -2,7 +2,7 @@
 
 A static, local-first web application for live MIDI visualization aimed at expressive-performance pedagogy and artistic research.
 
-## v0.1 features
+## v0.2 features
 
 - Web MIDI input selection and live recording
 - Python feature extraction in the browser through **Pyodide** and a Web Worker
@@ -15,13 +15,34 @@ A static, local-first web application for live MIDI visualization aimed at expre
   - register
   - sustain pedal
   - chord onset spread (included in exported analysis)
-- Live **Expressive Timeline**
-- **Performance Worm** (pace × velocity)
+- Full-width **Expressive timeline** with optional MIDI marks and a **Variability** view
+- Optional **Performance Worm** (pace × velocity)
+- Four independent variation controls with editable axes, original comparison and reset
 - Automatic local session persistence in IndexedDB when recording stops
 - Reopen/delete previous sessions
-- JSON export of raw data + analysis
-- CSV export of feature curves
+- MIDI export of the selected performance, JSON export of raw data, controls and analysis, and CSV export of curves and rates
 - Demo performance for testing without a keyboard
+
+## Try a variation
+
+Select **Demo performance** or record a take. The four curves summarize a moving window. **MIDI events** adds faint velocity stems, attack intervals, note-length bars and attack densities. Short ticks mark individual note starts. Hover over the chart to read a frame. **Performance Worm** opens the pace and velocity plot alongside the timeline or below it on smaller screens.
+
+**Variability** shows the signed change per second of each smoothed curve. A rising curve gives positive values, a falling curve gives negative values, and a steady curve stays at zero. Each step compares the current frame to the previous one, 200 ms earlier. Missing measurements break the line.
+
+In **Shape variation**, every slider applies `axis + gain × (value − axis)` to the underlying performance. At 0× values converge on the axis. At 1× they stay as recorded. At 2× the distance from the axis doubles. Values on the axis stay fixed.
+
+| Control | Value being scaled | Default axis |
+| --- | --- | --- |
+| Velocity | Note-on velocity, rounded to the nearest MIDI integer from 1 to 127 | 64 |
+| Pace | Interval between consecutive attack centers in milliseconds | 64 BPM, or 937.5 ms |
+| Articulation | Time from key press to release | Length of the first note played |
+| Density | Notes in an attack divided by seconds until the next attack | First attack’s rate |
+
+Clear a length or density axis to restore its automatic value. Pace applies first. Density then changes attack spacing, so adjusting it can also change pace. Both preserve chord membership, within-chord timing and note counts. The curves are recalculated from the resulting notes. For example, equal note lengths can still produce different articulation ratios if the spacing changes.
+
+**Show original** temporarily bypasses the edits. **Reset all** restores the four axes and sliders. **Save now** keeps the controls with the original recording. Older sessions acquire the new measurements when reopened.
+
+**Export MIDI** writes the displayed performance as a single-track MIDI file with half-millisecond resolution. It includes channel messages and closes any held notes at the end. Use **Export JSON** for the complete original event stream, the settings and the analysis, including `edited_events` when edits are active. **Export CSV** includes all four signed rates alongside the descriptor values.
 
 ## Why the terminology is cautious
 
@@ -38,7 +59,7 @@ The goal is to expose interpretable expressive trajectories, not to assign a sin
 Web MIDI and module workers should be served over HTTP rather than by opening `index.html` as a file.
 
 ```bash
-cd expressive-performance-lab
+cd Klavier
 python3 -m http.server 8000
 ```
 
@@ -101,9 +122,20 @@ Canvas visualizations
 
 - `index.html` — interface
 - `styles.css` — visual design
-- `app.js` — MIDI capture, storage, rendering, exports
+- `app.js` — MIDI capture, controls, storage and exports
+- `timeline.js` — timeline and Worm rendering
+- `midi.mjs` — Standard MIDI File encoding
 - `pyworker.mjs` — Pyodide Web Worker
-- `analyzer.py` — Python feature extraction
+- `analyzer.py` — non-destructive MIDI edits and Python feature extraction
+
+## Tests
+
+Run the analyzer and MIDI export tests from the project root.
+
+```bash
+python3 -B -m unittest discover -s tests
+node --test tests/midi.test.mjs
+```
 
 ## License
 

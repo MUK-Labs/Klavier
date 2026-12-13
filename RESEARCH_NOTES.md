@@ -1,12 +1,12 @@
 # Research notes: expressive descriptors
 
-This document states what v0.1 measures and, equally importantly, what it does **not** claim to measure.
+This document describes the recorded measurements, the derived curves and the effect of editing a take.
 
 ## Design principle
 
 The interface keeps several expressive dimensions visible rather than collapsing them into one performance-quality score. A musical phrase can be shaped through timing, dynamics, articulation, register, texture, pedalling, or combinations of them; the pedagogical value lies partly in seeing whether those dimensions converge or diverge.
 
-## v0.1 descriptors
+## Descriptors
 
 ### MIDI velocity
 
@@ -26,7 +26,7 @@ The result is deliberately called a **BPM-like pace proxy**, not tempo. Without 
 
 ### Articulation proxy
 
-For a completed note, v0.1 estimates:
+For each note, the app estimates the ratio below. During recording, held notes use the latest event time as a provisional release.
 
 ```text
 articulation = performed note duration / time to next distinct attack
@@ -52,9 +52,27 @@ The most recent value of CC64 at each analysis frame.
 
 For attack groups containing more than one note, the temporal spread between earliest and latest onset is measured in milliseconds. This is exported and can later become its own visualization.
 
+## Variability and edits
+
+The four `*_rate` fields measure signed first differences of the displayed descriptors divided by elapsed seconds. If either measurement is missing, its rate is missing too. These rates depend on the smoothing window and frame spacing. In particular, notes entering or leaving the density window can produce abrupt changes even at a uniform pace.
+
+The controls operate on a fresh copy of the captured events. Each attack is timed at the mean of its note-on times. For an attack of size `N` followed by an interval `I` in milliseconds, the edit sequence is
+
+```text
+reference_ms = 60000 / axis_bpm
+paced_ms     = reference_ms + pace_gain × (I − reference_ms)
+rate         = 1000 × N / paced_ms
+edited_rate  = axis_density + density_gain × (rate − axis_density)
+edited_ms    = 1000 × N / edited_rate
+```
+
+The default density axis uses the first recorded attack and its original interval. The last attack has no outgoing interval. Its notes move with the preceding edits. Every note in a chord receives the same time shift. Controller times interpolate between those shifts. Note lengths change independently around the first struck note's duration once its release is known. After the edits the analyzer measures the full set of descriptors again.
+
+The editor limits short intervals to keep attacks distinct and avoids shrinking intervals below 80 ms when they were at least that long. Density cannot extend an interval beyond 10 seconds or its incoming length, whichever is greater. Note releases preserve order for repeated strikes on the same channel and key. The analysis reports the number of limits applied per control under `edits.limited`.
+
 ## Performance Worm
 
-The v0.1 worm maps:
+The optional Worm uses the following axes.
 
 ```text
 x = local onset pace

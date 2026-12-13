@@ -42,8 +42,8 @@ const settings = {
 const axes = {
   velocity: { label: "Axis · MIDI", min: 1, max: 127, initial: 64 },
   pace: { label: "Axis · BPM", min: 20, max: 360, initial: 64 },
-  articulation: { label: "Length axis · ms", min: 1, max: 60000, auto: "First note" },
-  density: { label: "Density axis · notes/s", min: 0.01, max: 1000, auto: "First attack" },
+  articulation: { label: "Length axis · ms", min: 1, max: 60000, auto: "First note · ms" },
+  density: { label: "Axis · notes/s", min: 0.01, max: 1000, auto: "First attack · notes/s" },
 };
 
 function createControls() {
@@ -64,7 +64,7 @@ function createControls() {
       </label>`;
     $("controls").appendChild(card);
     const input = $(key + "Axis");
-    if (axis.auto) input.title = "Clear to use the " + axis.auto.toLowerCase();
+    if (axis.auto) input.title = "Clear to use the " + axis.auto.split(" · ")[0].toLowerCase();
     input.onchange = () => {
       if (!input.validity.valid || !input.value) input.value = axis.initial ?? "";
       controlsChanged();
@@ -99,11 +99,13 @@ function updateControls() {
     $(key + "Value").value = text;
     $(key + "Gain").setAttribute("aria-valuetext", text);
     if (axes[key].auto) {
-      const value = state.analysis?.edits.axes[key];
-      $(key + "Axis").placeholder = value == null ? "Auto" : String(+value.toFixed(3));
+      const value = state.analysis?.edits?.axes[key];
+      const input = $(key + "Axis");
+      input.placeholder = value == null ? "Auto" : String(+value.toFixed(3));
+      input.previousElementSibling.textContent = input.value ? axes[key].label : axes[key].auto;
     }
   }
-  const limited = Object.values(state.analysis?.edits.limited || {}).reduce((a, b) => a + b, 0);
+  const limited = Object.values(state.analysis?.edits?.limited || {}).reduce((a, b) => a + b, 0);
   $("limitNote").textContent = limited ? `${limited} adjustment${limited === 1 ? "" : "s"} limited to preserve valid MIDI and distinct attacks.` : "";
 }
 
@@ -247,7 +249,7 @@ function onMidiMessage(event) {
 }
 
 function startRecording() {
-  clearSession();
+  clearSession(true);
   state.recording = true;
   state.currentSessionId = crypto.randomUUID();
   state.sessionCreatedAt = new Date().toISOString();
@@ -312,8 +314,11 @@ function requestAnalysis() {
   });
 }
 
-function clearSession() {
+function clearSession(keepControls = false) {
   if (state.recording) stopRecording();
+  // Switching takes can invalidate a pending final analysis. Save the raw
+  // take and settings now and let loadSession rebuild it when reopened.
+  if (state.autoSavePending) saveSession(true, null);
   clearTimeout(scheduleTimer);
   scheduleTimer = null;
   ++state.requestId;
@@ -327,12 +332,13 @@ function clearSession() {
   $("clock").textContent = "00:00.0";
   $("sessionTitle").value = "Untitled performance";
   setSessionActions(false);
-  restoreControls();
+  if (keepControls) updateControls();
+  else restoreControls();
   drawAll(null);
 }
 
 function makeDemo() {
-  clearSession();
+  clearSession(true);
   const events = [];
   let t = 0;
   const phrase = [60, 62, 64, 65, 67, 69, 67, 65, 64, 62, 60];
@@ -363,7 +369,7 @@ function openDb() {
   });
 }
 
-async function saveSession(silent = false) {
+async function saveSession(silent = false, analysis = state.analysis) {
   if (!state.events.length) return;
   const session = {
     id: state.currentSessionId || crypto.randomUUID(),
@@ -371,7 +377,7 @@ async function saveSession(silent = false) {
     createdAt: state.sessionCreatedAt || new Date().toISOString(),
     midiDevice: state.input?.name || "unknown / demo",
     events: state.events.slice(),
-    analysis: state.analysis,
+    analysis,
     settings: { ...settings },
     formatVersion: 2,
   };
@@ -406,7 +412,7 @@ async function refreshSessions() {
   sessions.forEach((s) => {
     const item = document.createElement("div");
     item.className = "session-item";
-    const dur = (s.analysis?.summary?.duration_ms || 0) / 1000;
+    const dur = (s.analysis?.summary?.duration_ms ?? s.events.at(-1)?.t ?? 0) / 1000;
     item.innerHTML = `<div><strong></strong><small></small></div><button class="delete" title="Delete session">×</button>`;
     item.querySelector("strong").textContent = s.title;
     item.querySelector("small").textContent = `${new Date(s.createdAt).toLocaleString()} · ${dur.toFixed(1)} s · ${s.events.length} MIDI events`;
@@ -419,14 +425,18 @@ async function refreshSessions() {
 function loadSession(session) {
   clearSession();
   state.events = session.events || [];
+  state.analysis = session.analysis || null;
   state.currentSessionId = session.id;
   state.sessionCreatedAt = session.createdAt;
   $("sessionTitle").value = session.title || "Untitled performance";
   if (session.settings?.windowMs) $("windowRange").value = session.settings.windowMs;
   updateWindowLabel();
   restoreControls(session.settings);
+  drawAll(state.analysis);
+  updateClock();
   // Rebuild older sessions from their raw events to include rates and event marks.
-  requestAnalysis();
+  if (state.analysis?.analysis?.version === "0.2.0") setSessionActions(state.events.length > 0);
+  else requestAnalysis();
 }
 
 async function deleteSession(id) {
@@ -493,7 +503,7 @@ $("connectMidi").onclick = () => connectMidi();
 $("midiInput").onchange = (e) => attachInput(e.target.value);
 $("recordButton").onclick = toggleRecording;
 $("demoButton").onclick = makeDemo;
-$("clearButton").onclick = clearSession;
+$("clearButton").onclick = () => clearSession();
 $("saveButton").onclick = () => saveSession(false);
 $("exportMidi").onclick = () => {
   const events = state.analysis.edited_events || state.events;

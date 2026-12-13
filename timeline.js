@@ -11,6 +11,8 @@ export const lanes = [
 let analysis = null;
 let rates = false;
 let cursor = null;
+// Keep scales stable when comparing the original with compressed variations.
+const ranges = new Map();
 const field = lane => rates ? lane.key + "_rate" : lane.key;
 
 function setupCanvas(canvas) {
@@ -29,6 +31,7 @@ function setupCanvas(canvas) {
 
 export function drawAll(result = analysis) {
   analysis = result;
+  if (!analysis) ranges.clear();
   drawTimeline();
   if (!$("wormCard").hidden) drawWorm();
 }
@@ -36,11 +39,12 @@ export function drawAll(result = analysis) {
 function updateReadouts(frames, selected) {
   for (const lane of lanes) {
     const key = field(lane);
-    const frame = selected || frames.findLast(f => f[key] != null);
+    const frame = selected || frames.findLast(f => f.t <= analysis.summary.duration_ms && f[key] != null);
     const value = frame?.[key];
     const output = $("live" + lane.label);
-    output.textContent = value == null ? "—" : (rates && value > 0 ? "+" : "") + value.toFixed(lane.digits);
-    output.nextElementSibling.textContent = rates ? lane.unit + "/s" : lane.unit;
+    output.textContent = value == null ? "—" : (rates && value > 0 ? "+" : "") +
+      (rates ? String(+value.toFixed(3)) : value.toFixed(lane.digits));
+    output.nextElementSibling.textContent = !rates ? lane.unit : lane.key === "density" ? "notes/s²" : lane.unit + "/s";
   }
 }
 
@@ -57,43 +61,48 @@ function dot(ctx, x, y, radius) {
   ctx.fill();
 }
 
-// Unsmoothed marks use the same timeline and value scales as the curves.
+// Fill one path per lane so overlapping notes never obscure the curve.
 function drawEvents(ctx, key, x, y, bottom) {
   if (!analysis || !$("showEvents").checked) return;
   const { notes, attacks } = analysis;
-  ctx.save();
-  ctx.globalAlpha = 0.32;
-  if (rates) {
-    // Absolute values have no place on a signed derivative scale.
-    for (const note of notes) ctx.fillRect(x(note.onset) - 1, bottom - 6, 2, 6);
-  } else if (key === "velocity") {
+  const marks = new Path2D();
+  function point(px, py) {
+    marks.moveTo(px + 3.5, py);
+    marks.arc(px, py, 3.5, 0, Math.PI * 2);
+  }
+  if (rates || key === "pace" || key === "density") {
+    // Include each strike, even in a spread chord or the final attack without an IOI.
+    for (const note of notes) marks.rect(x(note.onset) - 1, bottom - 6, 2, 6);
+  }
+  if (!rates && key === "velocity") {
     for (const note of notes) {
       const px = x(note.onset), py = y(note.velocity);
-      line(ctx, px, bottom, px, py);
-      dot(ctx, px, py, 3.5);
+      marks.rect(px - 0.7, py, 1.4, bottom - py);
+      point(px, py);
     }
-  } else if (key === "articulation") {
+  } else if (!rates && key === "articulation") {
     for (const note of notes) {
       const px = x(note.onset);
       const py = note.articulation == null ? bottom - 2 : y(note.articulation);
-      ctx.fillRect(px, py - 2.5, Math.max(1, x(note.offset) - px), 5);
-      ctx.fillRect(px, py - 5, 2, 10);
+      marks.rect(px, py - 2.5, Math.max(1, x(note.offset) - px), 5);
+      marks.rect(px, py - 5, 2, 10);
     }
-  } else {
+  } else if (!rates) {
     for (const attack of attacks) {
       if (!attack.ioi_ms) continue;
       const px = x(attack.t);
       const py = y(key === "pace" ? 60000 / attack.ioi_ms : attack.density);
       if (key === "pace") {
-        ctx.lineWidth = 3;
-        line(ctx, px, py, x(attack.t + attack.ioi_ms), py);
+        marks.rect(px, py - 1.5, x(attack.t + attack.ioi_ms) - px, 3);
       } else {
-        ctx.fillRect(px - 2, py, 4, bottom - py);
+        marks.rect(px - 2, py, 4, bottom - py);
       }
-      dot(ctx, px, py, 3.5);
+      point(px, py);
     }
   }
-  ctx.restore();
+  ctx.globalAlpha = 0.32;
+  ctx.fill(marks);
+  ctx.globalAlpha = 1;
 }
 
 function drawTimeline() {
@@ -103,8 +112,9 @@ function drawTimeline() {
   const laneHeight = (bottom - top) / lanes.length;
   const end = Math.max(1000, analysis?.summary.duration_ms || 0);
   const x = t => left + t / end * (right - left);
+  const step = analysis?.analysis.step_ms || 200;
   const selected = cursor == null || cursor < left || cursor > right ? null :
-    frames[Math.round((cursor - left) / (right - left) * end / settingsStep())];
+    frames[Math.min(Math.floor(end / step), Math.round((cursor - left) / (right - left) * end / step))];
   updateReadouts(frames, selected);
   const muted = css("--muted");
   ctx.font = "11px system-ui";
@@ -123,12 +133,19 @@ function drawTimeline() {
     let max = rates ? 0 : lane.max;
     if (rates || lane.key === "density" || lane.key === "pace") {
       for (const frame of frames) max = Math.max(max, Math.abs(frame[key] || 0));
-      if (!rates && $("showEvents").checked) {
+      if (!rates) {
         for (const attack of analysis?.attacks || []) {
           if (attack.ioi_ms) max = Math.max(max, lane.key === "pace" ? 60000 / attack.ioi_ms : attack.density);
         }
       }
-      max = Number((max || 1).toPrecision(2));
+      max = Math.max(ranges.get(key) || 0, max);
+      if (max) {
+        const unit = 10 ** (Math.floor(Math.log10(max)) - 1);
+        max = Number((Math.ceil(max / unit) * unit).toPrecision(2));
+        ranges.set(key, max);
+      } else {
+        max = 1;
+      }
     }
     const min = rates ? -max : lane.min;
     const start = top + index * laneHeight, floor = start + laneHeight - 8;
@@ -186,13 +203,8 @@ function drawTimeline() {
   }
 }
 
-function settingsStep() {
-  return analysis?.analysis.step_ms || 200;
-}
-
 function drawWorm() {
   const { ctx, w, h } = setupCanvas($("worm"));
-  ctx.clearRect(0, 0, w, h);
   const pad = 38;
   const frames = (analysis?.frames || []).filter(f => f.velocity != null && f.pace != null);
   const xMin = 40, xMax = 240, yMin = 1, yMax = 127;

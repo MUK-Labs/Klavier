@@ -10,6 +10,11 @@ import json
 import statistics
 from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
+from operator import itemgetter
+
+
+# Tolerate floating-point noise when translating an entire chord in time.
+TIME_EPSILON_MS = 1e-6
 
 
 def _median(values):
@@ -73,7 +78,7 @@ def _attack_groups(notes, threshold_ms=70.0):
     """Group near-simultaneous note-ons into attacks/chords."""
     groups = []
     for note in notes:
-        if not groups or note["onset"] - groups[-1][0]["onset"] > threshold_ms:
+        if not groups or note["onset"] - groups[-1][0]["onset"] > threshold_ms + TIME_EPSILON_MS:
             groups.append([])
         groups[-1].append(note)
     return groups
@@ -96,9 +101,8 @@ def _attacks(groups):
     return result
 
 
-def _edit(events, notes, groups, controls, threshold):
+def _edit(events, notes, groups, attacks, controls, threshold):
     """Scale deviations on a fresh copy. The recording remains the source of every edit."""
-    attacks = _attacks(groups)
     defaults = {
         "velocity": 64,
         "pace": 64,
@@ -155,8 +159,8 @@ def _edit(events, notes, groups, controls, threshold):
             return t
         if i == len(times):
             return t + shifts[-1]
-        fraction = (t - times[i-1]) / (times[i] - times[i-1])
-        return t + shifts[i-1] + fraction * (shifts[i] - shifts[i-1])
+        fraction = (t - times[i - 1]) / (times[i] - times[i - 1])
+        return t + shifts[i - 1] + fraction * (shifts[i] - shifts[i - 1])
 
     edited = [{**event, "t": retime(event["t"])} for event in events]
     last_off = {}
@@ -179,31 +183,26 @@ def _edit(events, notes, groups, controls, threshold):
     return sorted(edited, key=lambda event: event["t"]), info
 
 
-def _articulation_values(notes, attack_times, threshold):
+def _articulation_values(groups, attacks):
     """Score-free articulation proxy: duration / time to next distinct attack.
 
     1.0 approximates connection to the next attack, <1 indicates a gap,
     >1 indicates overlap. This is intentionally labelled a proxy in the UI.
     """
     values = []
-    if len(attack_times) < 2:
-        return values
-    for note in notes:
-        i = bisect_right(attack_times, note["onset"] + threshold)
-        if i >= len(attack_times):
-            continue
-        next_t = attack_times[i]
-        io_ms = next_t - note["onset"]
-        if io_ms <= 20:
-            continue
-        ratio = note["duration"] / io_ms
-        note["articulation"] = _clamp(ratio, 0.0, 2.0)
-        values.append({"t": note["onset"], "ratio": note["articulation"]})
+    for group, following in zip(groups, attacks[1:]):
+        for note in group:
+            io_ms = following["t"] - note["onset"]
+            if io_ms <= 20:
+                continue
+            ratio = note["duration"] / io_ms
+            note["articulation"] = _clamp(ratio, 0.0, 2.0)
+            values.append({"t": note["onset"], "ratio": note["articulation"]})
     return values
 
 
 def _local(values, t, half_window, key="t"):
-    time = lambda item: item[key]
+    time = itemgetter(key)
     lo = bisect_left(values, t - half_window, key=time)
     hi = bisect_right(values, t + half_window, key=time)
     return values[lo:hi]
@@ -216,23 +215,20 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
     controls = json.loads(controls_json) if isinstance(controls_json, str) else controls_json
     notes, pedals = _reconstruct(events)
     groups = _attack_groups(notes, chord_threshold_ms)
-    edited, edits = _edit(events, notes, groups, controls or {}, chord_threshold_ms)
+    attacks = _attacks(groups)
+    edited, edits = _edit(events, notes, groups, attacks, controls or {}, chord_threshold_ms)
     if edited is not None:
         events = edited
         notes, pedals = _reconstruct(events)
         groups = _attack_groups(notes, chord_threshold_ms)
+        attacks = _attacks(groups)
     for note in notes:
         note.pop("_on")
         note.pop("_off", None)
-    attacks = _attacks(groups)
-    attack_times = [a["t"] for a in attacks]
-    articulation = _articulation_values(notes, attack_times, chord_threshold_ms)
+    articulation = _articulation_values(groups, attacks)
     pedal_times = [p["t"] for p in pedals]
 
-    if events:
-        end_t = max(float(e.get("t", 0.0)) for e in events)
-    else:
-        end_t = 0.0
+    end_t = float(events[-1]["t"]) if events else 0.0
 
     half = max(100.0, float(window_ms) / 2.0)
     step = max(50.0, float(step_ms))
@@ -251,7 +247,7 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
 
         # Score-free pace proxy based on the median interval between distinct attacks.
         local_times = [a["t"] for a in local_attacks]
-        intervals = [b - a for a, b in zip(local_times, local_times[1:]) if b - a >= 80]
+        intervals = [b - a for a, b in zip(local_times, local_times[1:]) if b - a >= 80 - TIME_EPSILON_MS]
         median_ioi = _median(intervals)
         pace = 60000.0 / median_ioi if median_ioi else None
         if pace is not None:
