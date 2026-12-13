@@ -1,3 +1,5 @@
+import { layoutSelection } from "./selection.js";
+
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -13,6 +15,10 @@ let rates = false;
 let cursor = null;
 // Keep scales stable when comparing the original with compressed variations.
 const ranges = new Map();
+export function resetScale(key) {
+  ranges.delete(key);
+  ranges.delete(key + "_rate");
+}
 const field = lane => rates ? lane.key + "_rate" : lane.key;
 let playheadX;
 let playbackFrame = null;
@@ -125,6 +131,7 @@ function drawTimeline() {
   const left = w < 360 ? 26 : 40, right = w - 12, top = 8, bottom = h - 28;
   const laneHeight = (bottom - top) / lanes.length;
   const end = Math.max(1000, analysis?.summary.duration_ms || 0);
+  layoutSelection(left, right, analysis?.summary.duration_ms || 0, end);
   const x = t => left + t / end * (right - left);
   const offset = $("timeline").offsetLeft;
   playheadX = t => offset + x(Math.min(t, end));

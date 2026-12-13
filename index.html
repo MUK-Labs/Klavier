@@ -31,10 +31,16 @@
           <select id="midiInput" disabled aria-label="MIDI input">
             <option>No MIDI inputs</option>
           </select>
-          <span id="midiStatus" class="muted">Not connected</span>
+          <span id="midiStatus" class="muted" role="status">Not connected</span>
         </div>
         <div class="control-group record-group">
-          <button id="recordButton" class="record" disabled>● Record</button>
+          <label class="trigger">Start on
+            <select id="recordTrigger" aria-label="Recording start trigger">
+              <option value="space">Spacebar</option>
+              <option value="midi">First MIDI message</option>
+            </select>
+          </label>
+          <button id="recordButton" class="record" title="Arm recording" disabled>● Record</button>
           <button id="demoButton">Demo performance</button>
           <button id="clearButton">Clear</button>
           <span id="clock">00:00.0</span>
@@ -53,7 +59,12 @@
             <button id="originalSource" aria-pressed="true">Original</button>
             <button id="variationSource" aria-pressed="false" disabled>Variation</button>
           </div>
-          <button id="playButton" disabled>▶ Play</button>
+          <div class="segmented" role="group" aria-label="Playback range">
+            <button id="wholeScope" aria-pressed="true">Whole take</button>
+            <button id="selectionScope" aria-pressed="false" disabled>Selection</button>
+          </div>
+          <button id="loopButton" aria-pressed="false" title="Repeat the playback range"><span aria-hidden="true">↻</span> Loop</button>
+          <button id="playButton" title="Play or pause (Space)" disabled>▶ Play</button>
           <button id="stopButton" disabled title="Stop MIDI playback (Esc)">■ Stop</button>
         </div>
       </div>
@@ -85,10 +96,20 @@
             <div class="articulation">Articulation<strong id="liveArticulation">—</strong><small>ratio</small></div>
             <div class="density">Density<strong id="liveDensity">—</strong><small>notes/s</small></div>
           </div>
-          <canvas id="timeline" aria-label="Four MIDI measurements over time" aria-describedby="viewNote"></canvas>
+          <canvas id="timeline" aria-label="Four MIDI measurements over time" aria-describedby="viewNote selectionLabel"></canvas>
+          <div id="selection" hidden>
+            <span id="selectionStart" class="range-handle" role="slider" tabindex="0" aria-label="Selection start" title="Drag to change the start or use the arrow keys"></span>
+            <span id="selectionEnd" class="range-handle" role="slider" tabindex="0" aria-label="Selection end" title="Drag to change the end or use the arrow keys"></span>
+          </div>
           <span id="playhead" aria-hidden="true" hidden></span>
         </div>
-        <p id="viewNote" class="view-note"></p>
+        <div class="timeline-footer">
+          <p id="viewNote" class="view-note"></p>
+          <div class="selection-tools">
+            <span id="selectionLabel">Drag across the timeline to select a section.</span>
+            <button id="selectionAction" disabled>Select section</button>
+          </div>
+        </div>
       </article>
 
       <article id="wormCard" class="card worm-card" hidden>
@@ -106,7 +127,7 @@
     <section class="card variation">
       <div class="card-heading">
         <div>
-          <h2>Shape variation</h2>
+          <h2>Shape variation <span id="variationScope" hidden>Selection only</span></h2>
           <p>Scale differences from each axis. 0× flattens them, 1× keeps them and 2× doubles them.</p>
         </div>
         <div class="view-controls">
@@ -144,11 +165,14 @@
       <p><strong>Velocity</strong> averages MIDI key strikes. <strong>Pace</strong> uses the median interval between distinct attacks as a BPM proxy. <strong>Articulation</strong> compares note length with time to the next attack. A ratio below 1 means a gap and above 1 means overlap. <strong>Density</strong> counts note starts per second in the smoothing window.</p>
       <p><strong>Variability</strong> shows the change in each curve per second, measured every 200 ms. The dashed line marks zero. Gaps indicate missing measurements.</p>
       <p>Each edit starts from the recording. The pace axis sets an interval of 60,000 ms divided by BPM. Articulation edits note lengths in milliseconds. Density edits the number of notes in an attack divided by seconds to the next attack. Clear either of the last two axis fields to use the first recorded value again.</p>
+      <p>Drag on the timeline to vary a passage. Adjust either handle with the mouse or arrow keys. The highlight follows the selected notes as their timing changes. Later notes shift together. The automatic axes follow the first selected note and first complete interval. Timing edits need two full attacks.</p>
+      <p>Play defaults to the selection. Choose <strong>Whole take</strong> to hear it in context, or <strong>Loop</strong> to repeat either range. Space plays, pauses or resumes. Esc stops playback. Exports include the whole take.</p>
+      <p><strong>Record</strong> arms the input. Start with Space or the first incoming MIDI message, then press Space to finish. Esc cancels arming.</p>
       <p>Edits respect the MIDI velocity range, keep releases in order and keep attacks separate. Density extensions are limited to 10 seconds per interval, or the existing interval if longer. MIDI and CSV export the current view of the performance. JSON also includes the original events and controls.</p>
     </details>
   </main>
 
-  <footer>Expressive Performance Lab · v0.2 · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a></footer>
+  <footer>Expressive Performance Lab · v0.3 · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a></footer>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

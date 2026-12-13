@@ -66,7 +66,9 @@ edited_rate  = axis_density + density_gain × (rate − axis_density)
 edited_ms    = 1000 × N / edited_rate
 ```
 
-The default density axis uses the first recorded attack and its original interval. The last attack has no outgoing interval. Its notes move with the preceding edits. Every note in a chord receives the same time shift. Controller times interpolate between those shifts. Note lengths change independently around the first struck note's duration once its release is known. After the edits the analyzer measures the full set of descriptors again.
+The selection stores the order of the first included strike and the first excluded strike after it. Each handle keeps its relative position between neighboring strikes. This lets the same passage expand or contract with the edited performance. Velocity and length edits follow each selected note through its release. The default length axis uses the duration of the first selected note once its release is known.
+
+Pace and density edits affect intervals between fully selected attacks. The default density axis uses the first such attack and its original interval. Every note in a chord receives the same time shift. Controller times interpolate between those shifts. Material after the last edited attack moves by the accumulated time shift. Without a selection the same rules apply to the full take. After the edits the analyzer measures the full set of descriptors again.
 
 The editor limits short intervals to keep attacks distinct and avoids shrinking intervals below 80 ms when they were at least that long. Density cannot extend an interval beyond 10 seconds or its incoming length, whichever is greater. Note releases preserve order for repeated strikes on the same channel and key. The analysis reports the number of limits applied per control under `edits.limited`.
 

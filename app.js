@@ -1,6 +1,8 @@
-import { drawAll, lanes, setPlayhead } from "./timeline.js";
+import { drawAll, lanes, resetScale, setPlayhead } from "./timeline.js";
 import { isChannelMessage, midiFile } from "./midi.mjs";
 import { MidiPlayer } from "./playback.mjs";
+import { setupSelection, showSelection } from "./selection.js";
+import { anchorPassage, passageRange } from "./passage.mjs";
 
 const $ = (id) => document.getElementById(id);
 
@@ -12,9 +14,13 @@ const state = {
   input: null,
   output: null,
   sessionReady: false,
+  armed: false,
   recording: false,
   startPerf: 0,
+  tailMs: 0,
   events: [],
+  selection: null,
+  selectionOnly: false,
   analysis: null,
   workerReady: false,
   analysisBusy: false,
@@ -48,6 +54,8 @@ const settings = {
     }));
   },
   get bypass() { return $("bypass").checked; },
+  get selection() { return state.selection; },
+  get tailMs() { return state.tailMs; },
 };
 
 const axes = {
@@ -66,6 +74,8 @@ function createControls() {
       <div class="gain-label">
         <label for="${key}Gain">${label}</label>
         <output id="${key}Value" for="${key}Gain"></output>
+        <button class="reset-lane" id="${key}Reset" aria-label="Reset ${label.toLowerCase()} to default"
+          title="Reset ${label.toLowerCase()} gain and axis"><span aria-hidden="true">↺</span> Reset</button>
       </div>
       <input id="${key}Gain" type="range" min="0" max="2" step="0.01" value="1" />
       <div class="range-ticks" aria-hidden="true"><span>0×</span><span>1×</span><span>2×</span></div>
@@ -74,6 +84,10 @@ function createControls() {
           min="${axis.min}" max="${axis.max}" step="${key === "velocity" ? 1 : "any"}" />
       </label>`;
     $("controls").appendChild(card);
+    $(key + "Reset").onclick = () => {
+      restoreControl(key);
+      controlsChanged();
+    };
     const input = $(key + "Axis");
     if (axis.auto) input.title = "Clear to use the " + axis.auto.split(" · ")[0].toLowerCase();
     input.onchange = () => {
@@ -89,11 +103,14 @@ function createControls() {
   restoreControls();
 }
 
+function restoreControl(key, saved = {}) {
+  resetScale(key);
+  $(key + "Gain").value = saved.gain ?? 1;
+  $(key + "Axis").value = saved.axis ?? axes[key].initial ?? "";
+}
+
 function restoreControls(saved = {}) {
-  for (const { key } of lanes) {
-    $(key + "Gain").value = saved.controls?.[key]?.gain ?? 1;
-    $(key + "Axis").value = saved.controls?.[key]?.axis ?? axes[key].initial ?? "";
-  }
+  for (const { key } of lanes) restoreControl(key, saved.controls?.[key]);
   $("bypass").checked = saved.bypass || false;
   updateControls();
 }
@@ -122,6 +139,8 @@ function updateControls() {
   $("variationSource").disabled = $("bypass").disabled;
   for (const { key } of lanes) {
     const text = controls[key].gain.toFixed(2) + "×";
+    $(key + "Reset").disabled = controls[key].gain === 1 &&
+      $(key + "Axis").value === String(axes[key].initial ?? "");
     $(key + "Value").value = text;
     $(key + "Gain").setAttribute("aria-valuetext", text);
     if (axes[key].auto) {
@@ -132,13 +151,27 @@ function updateControls() {
     }
   }
   const limited = Object.values(state.analysis?.edits?.limited || {}).reduce((a, b) => a + b, 0);
-  $("limitNote").textContent = limited ? `${limited} adjustment${limited === 1 ? "" : "s"} limited to preserve valid MIDI and distinct attacks.` : "";
+  $("limitNote").textContent = limited ? `${limited} adjustment${limited === 1 ? "" : "s"} limited.` : "";
 }
 
 function setSessionActions(enabled) {
   state.sessionReady = enabled;
+  showSelection(currentRange(), enabled && !state.recording, enabled ? state.analysis?.edits?.selected_notes : null);
   for (const id of ["saveButton", "exportJson", "exportCsv", "exportMidi"]) $(id).disabled = !enabled;
   updateTransport();
+}
+
+function currentRange() {
+  return passageRange(state.selection, state.analysis);
+}
+
+function changeSelection(range, newPassage = false) {
+  player.stop();
+  // Drawing a fresh passage selects it for playback. Resizing keeps the chosen scope.
+  if (newPassage || !state.selection || !range) state.selectionOnly = Boolean(range);
+  state.selection = anchorPassage(range, state.analysis.notes, state.analysis.summary.duration_ms);
+  if (scheduleTimer) showSelection(range, false);
+  scheduleAnalysis();
 }
 
 const worker = new Worker("./pyworker.mjs", { type: "module" });
@@ -176,32 +209,69 @@ worker.onerror = (error) => {
 };
 
 function updateRecordAvailability() {
-  $("recordButton").disabled = !state.recording && (player.playing || !(state.workerReady && state.input));
+  const record = $("recordButton");
+  record.disabled = !state.recording && !state.armed && (player.active || !(state.workerReady && state.input));
+  record.textContent = state.recording ? "■ Stop" : state.armed ? "● Disarm" : "● Record";
+  record.title = state.recording ? "Finish recording (Space)" : state.armed ? "Cancel arming (Esc)" : "Arm recording";
+  record.classList.toggle("armed", state.armed);
+  record.classList.toggle("recording", state.recording);
+  $("recordTrigger").disabled = state.recording;
+  if (state.armed || state.recording) {
+    const status = state.recording ? "Recording · Space to finish" :
+      $("recordTrigger").value === "midi" ? "Armed · waiting for MIDI" : "Armed · Space to start";
+    if ($("midiStatus").textContent !== status) $("midiStatus").textContent = status;
+  }
 }
 
-// MIDI export and the external instrument always use the same analyzed take.
+// Playback can audition a passage. File export always uses the entire take.
 function currentEvents() {
   return state.analysis?.edited_events ?? state.events;
 }
 
 function updateTransport(message) {
-  const playable = state.sessionReady && !state.recording && currentEvents().some(isChannelMessage);
-  $("playButton").disabled = !state.output || !playable || player.playing;
-  $("stopButton").disabled = !player.playing;
+  const playable = state.sessionReady && !state.recording && !state.armed &&
+    (state.selectionOnly ? state.selection.endNote > state.selection.firstNote : currentEvents().some(isChannelMessage));
+  $("wholeScope").setAttribute("aria-pressed", String(!state.selectionOnly));
+  $("selectionScope").setAttribute("aria-pressed", String(state.selectionOnly));
+  $("selectionScope").disabled = !state.selection;
+  $("loopButton").setAttribute("aria-pressed", String(player.loop));
+  $("playButton").disabled = !state.output || (!playable && !player.active);
+  $("playButton").textContent = player.paused ? "▶ Resume" : player.playing ? "Ⅱ Pause" : "▶ Play";
+  $("stopButton").disabled = !player.active;
   $("outputStatus").classList.toggle("playing", player.playing);
-  if (!message && state.output && !player.playing) message = outputHint();
+  if (!message && state.output && !player.active) message = outputHint();
   if (message && $("outputStatus").textContent !== message) $("outputStatus").textContent = message;
   updateRecordAvailability();
 }
 
-function playPerformance() {
+function togglePlayback() {
   if ($("playButton").disabled) return;
+  if (player.playing) {
+    player.pause();
+    if (player.paused) {
+      cancelAnimationFrame(state.animationFrame);
+      setPlayhead(player.positionMs);
+      updateClock();
+      updateTransport("Paused · Space to resume");
+    }
+    return;
+  }
   const take = state.analysis?.edited_events ? "variation" : "original";
-  player.play(state.output, currentEvents());
+  if (player.paused) player.resume();
+  else player.play(state.output, currentEvents(), state.selectionOnly ? currentRange() : null, state.analysis.summary.duration_ms);
   if (player.playing) {
     updateTransport(`Playing ${take}`);
     tickClock();
   }
+}
+
+function changeScope(selectionOnly) {
+  if (selectionOnly === state.selectionOnly) return;
+  const restart = player.playing;
+  player.stop();
+  state.selectionOnly = selectionOnly;
+  updateTransport();
+  if (restart) togglePlayback();
 }
 
 function getSavedMidiPreference() {
@@ -256,7 +326,7 @@ async function restoreMidiIfPermitted() {
 
 function refreshMidiInputs() {
   const select = $("midiInput");
-  const inputs = [...(state.midiAccess.inputs?.values() || [])];
+  const inputs = [...(state.midiAccess.inputs?.values() || [])].filter(p => p.state !== "disconnected");
   select.innerHTML = "";
   if (!inputs.length) {
     select.innerHTML = '<option value="">No MIDI inputs</option>';
@@ -298,18 +368,20 @@ function refreshMidiOutputs() {
   select.value = state.output?.id || "";
   if (previous && state.output !== previous) {
     const message = "MIDI output disconnected.";
-    if (player.playing) player.stop(message);
+    if (player.active) player.stop(message);
     else updateTransport(message);
-  } else if (!player.playing) {
+  } else if (!player.active) {
     updateTransport(outputHint());
   }
 }
 
 function outputHint() {
   if (!state.output) return $("midiOutput").disabled ? "Connect a MIDI output device." : "Select a destination for playback.";
+  if (state.armed) return "Recording armed";
   if (state.recording) return "Stop recording to play this take.";
   if (!state.events.length) return "Load or record a performance.";
   if (!state.sessionReady) return "Preparing playback…";
+  if (state.selectionOnly && state.selection.firstNote === state.selection.endNote) return "No notes in this selection.";
   return currentEvents().some(isChannelMessage) ? "Ready for playback" : "No MIDI channel messages in this take.";
 }
 
@@ -321,6 +393,8 @@ function chooseOutput(id) {
 }
 
 function detachInput() {
+  if (state.recording) stopRecording();
+  if (state.armed) setArmed(false);
   if (state.input) state.input.onmidimessage = null;
   state.input = null;
   updateRecordAvailability();
@@ -338,31 +412,38 @@ function attachInput(id) {
 }
 
 function onMidiMessage(event) {
+  const now = performance.now();
+  if (state.armed && $("recordTrigger").value === "midi") startRecording(now);
   if (!state.recording) return;
-  const t = performance.now() - state.startPerf;
-  state.events.push({ t, data: [...event.data] });
+  state.events.push({ t: now - state.startPerf, data: [...event.data] });
   scheduleAnalysis();
 }
 
-function startRecording() {
+function setArmed(armed) {
+  state.armed = armed;
+  if (!armed) $("midiStatus").textContent = state.input ? "Connected" : "No input connected";
+  updateTransport();
+}
+
+function startRecording(now = performance.now()) {
+  if (!state.armed || !state.input) return;
   clearSession(true);
   state.recording = true;
-  updateTransport();
+  state.startPerf = now;
   state.currentSessionId = crypto.randomUUID();
   state.sessionCreatedAt = new Date().toISOString();
-  state.startPerf = performance.now();
-  $("recordButton").textContent = "■ Stop";
-  $("recordButton").classList.add("recording");
+  updateTransport();
   $("sessionTitle").value = `Performance ${new Date().toLocaleString()}`;
   tickClock();
   state.autosaveTimer = setInterval(scheduleAnalysis, 500);
 }
 
 function stopRecording() {
+  // The stop gesture defines the loop boundary, including the final rest.
+  if (state.events.length) state.tailMs = Math.max(0, performance.now() - state.startPerf - state.events.at(-1).t);
   state.recording = false;
   clearInterval(state.autosaveTimer);
-  $("recordButton").textContent = "● Record";
-  $("recordButton").classList.remove("recording");
+  $("midiStatus").textContent = state.input ? "Connected" : "No input connected";
   cancelAnimationFrame(state.animationFrame);
   updateClock();
   state.autoSavePending = state.events.length > 0;
@@ -371,7 +452,8 @@ function stopRecording() {
 }
 
 function toggleRecording() {
-  if (state.recording) stopRecording(); else startRecording();
+  if (state.recording) stopRecording();
+  else setArmed(!state.armed);
 }
 
 function tickClock() {
@@ -381,7 +463,7 @@ function tickClock() {
 }
 
 function updateClock() {
-  const ms = player.playing ? player.positionMs :
+  const ms = player.active ? player.positionMs :
     state.recording ? performance.now() - state.startPerf : (state.analysis?.summary?.duration_ms || 0);
   const total = Math.round(ms / 100) / 10;
   const mins = Math.floor(total / 60);
@@ -416,6 +498,7 @@ function requestAnalysis() {
 
 function clearSession(keepControls = false) {
   player.stop();
+  if (state.armed) setArmed(false);
   if (state.recording) stopRecording();
   // Switching takes can invalidate a pending final analysis. Save the raw
   // take and settings now and let loadSession rebuild it when reopened.
@@ -426,6 +509,9 @@ function clearSession(keepControls = false) {
   state.analysisBusy = false;
   state.analysisQueued = false;
   state.events = [];
+  state.tailMs = 0;
+  state.selection = null;
+  state.selectionOnly = false;
   state.analysis = null;
   state.currentSessionId = null;
   state.sessionCreatedAt = null;
@@ -480,7 +566,7 @@ async function saveSession(silent = false, analysis = state.analysis) {
     events: state.events.slice(),
     analysis,
     settings: { ...settings },
-    formatVersion: 2,
+    formatVersion: 3,
   };
   state.currentSessionId = session.id;
   state.sessionCreatedAt = session.createdAt;
@@ -526,6 +612,14 @@ async function refreshSessions() {
 function loadSession(session) {
   clearSession();
   state.events = session.events || [];
+  state.tailMs = session.settings?.tailMs ?? 0;
+  state.selection = session.settings?.selection ?? null;
+  if (state.selection && state.selection.firstNote == null) {
+    const notes = state.events.filter(({ data }) => (data[0] & 0xf0) === 0x90 && data[2] > 0)
+      .map(event => ({ onset: event.t }));
+    state.selection = anchorPassage(state.selection, notes, state.events.at(-1)?.t ?? 0);
+  }
+  state.selectionOnly = Boolean(state.selection);
   state.analysis = session.analysis || null;
   state.currentSessionId = session.id;
   state.sessionCreatedAt = session.createdAt;
@@ -536,7 +630,7 @@ function loadSession(session) {
   drawAll(state.analysis);
   updateClock();
   // Rebuild older sessions from their raw events to include rates and event marks.
-  if (state.analysis?.analysis?.version === "0.2.0") setSessionActions(state.events.length > 0);
+  if (state.analysis?.analysis?.version === "0.3.0") setSessionActions(state.events.length > 0);
   else requestAnalysis();
 }
 
@@ -601,28 +695,57 @@ function updateFullscreenButton() {
 }
 
 $("connectMidi").onclick = () => connectMidi();
-$("midiInput").onchange = (e) => attachInput(e.target.value);
-$("midiOutput").onchange = (e) => chooseOutput(e.target.value);
-$("playButton").onclick = playPerformance;
+$("midiInput").onchange = (e) => { attachInput(e.target.value); e.target.blur(); };
+$("midiOutput").onchange = (e) => { chooseOutput(e.target.value); e.target.blur(); };
+$("wholeScope").onclick = () => changeScope(false);
+$("selectionScope").onclick = () => changeScope(true);
+$("loopButton").onclick = () => { player.loop = !player.loop; updateTransport(); };
+$("playButton").onclick = togglePlayback;
 $("stopButton").onclick = () => player.stop();
-window.addEventListener("pagehide", () => player.stop());
+window.addEventListener("pagehide", () => {
+  player.stop();
+  if (state.armed) setArmed(false);
+});
 $("recordButton").onclick = toggleRecording;
+$("recordTrigger").onchange = () => { updateRecordAvailability(); $("recordTrigger").blur(); };
 $("demoButton").onclick = makeDemo;
 $("clearButton").onclick = () => clearSession();
 $("saveButton").onclick = () => saveSession(false);
-$("exportMidi").onclick = () => download("expressive-performance.mid", midiFile(currentEvents()), "audio/midi");
+$("exportMidi").onclick = () => download("expressive-performance.mid",
+  midiFile(currentEvents(), state.analysis.summary.duration_ms), "audio/midi");
 $("exportJson").onclick = exportJson;
 $("exportCsv").onclick = exportCsv;
 $("windowRange").oninput = () => { updateWindowLabel(); scheduleAnalysis(); };
 $("fullscreenButton").onclick = toggleFullscreen;
 document.addEventListener("fullscreenchange", updateFullscreenButton);
+// A mouse click on a view option should leave Space available for the
+// transport. Keep focus when tabbing through checkboxes with the keyboard.
+document.addEventListener("click", event => {
+  if (event.detail && event.target.matches('input[type="checkbox"]')) event.target.blur();
+});
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") player.stop();
+  if (event.key === "Escape") {
+    player.stop();
+    if (state.armed) setArmed(false);
+  }
+  if ((event.code === "Space" || event.key === " ") && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const target = document.activeElement;
+    if (target?.isContentEditable || target?.matches('textarea, select, input:not([type="range"], [type="checkbox"])')) return;
+    if (target?.matches('input[type="checkbox"]') && !state.armed && !state.recording && !player.active) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (state.recording) stopRecording();
+    else if (state.armed) {
+      if ($("recordTrigger").value === "space") startRecording();
+    } else togglePlayback();
+    return;
+  }
   if (event.key.toLowerCase() === "f" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
     event.preventDefault();
     toggleFullscreen();
   }
 });
+setupSelection(changeSelection);
 createControls();
 updateWindowLabel();
 refreshSessions();

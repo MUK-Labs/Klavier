@@ -31,7 +31,7 @@ def _clamp(value, lo, hi):
     return max(lo, min(hi, value))
 
 
-def _reconstruct(events):
+def _reconstruct(events, tail_ms=0):
     """Pair notes in strike order, keeping indices for editing a MIDI copy."""
     active = defaultdict(deque)
     notes = []
@@ -67,7 +67,7 @@ def _reconstruct(events):
             pedals.append({"t": t, "value": d2})
 
     # Close currently held notes at the final timestamp so live analysis can use them.
-    end_t = float(events[-1]["t"]) if events else 0
+    end_t = float(events[-1]["t"]) + tail_ms if events else 0
     for stack in active.values():
         for note in stack:
             note.update(offset=end_t, duration=end_t - note["onset"], open=True)
@@ -101,19 +101,34 @@ def _attacks(groups):
     return result
 
 
-def _edit(events, notes, groups, attacks, controls, threshold):
+def _edit(events, notes, groups, attacks, controls, threshold, selection):
     """Scale deviations on a fresh copy. The recording remains the source of every edit."""
+    start, end = 0, len(notes)
+    if selection:
+        if "firstNote" in selection:
+            start, end = selection["firstNote"], selection["endNote"]
+        else:  # Older selections used points on the original timeline.
+            start = bisect_left(notes, selection["startMs"], key=itemgetter("onset"))
+            end = bisect_left(notes, selection["endMs"], key=itemgetter("onset"))
+        # Only intervals between two fully included chords can change.
+        first_event = notes[start]["_on"] if start < len(notes) else len(events)
+        stop_event = notes[end]["_on"] if end < len(notes) else len(events)
+        first = bisect_left(groups, first_event, key=lambda group: group[0]["_on"])
+        stop = bisect_left(groups, stop_event, key=lambda group: group[-1]["_on"])
+        groups, attacks = groups[first:stop], attacks[first:stop]
+
+    selected = notes[start:end]
     defaults = {
         "velocity": 64,
         "pace": 64,
-        "articulation": notes[0]["duration"] if notes and not notes[0].get("open") else None,
+        "articulation": selected[0]["duration"] if selected and not selected[0].get("open") else None,
         "density": attacks[0]["density"] if len(attacks) > 1 else None,
     }
     axes = {k: controls.get(k, {}).get("axis") or default for k, default in defaults.items()}
     gains = {k: controls.get(k, {}).get("gain", 1) for k in defaults}
     limits = {k: 0 for k in defaults}
-    info = {"axes": axes, "limited": limits}
-    if not notes or all(gain == 1 for gain in gains.values()):
+    info = {"axes": axes, "limited": limits, "selected_notes": len(selected)}
+    if not selected or all(gain == 1 for gain in gains.values()):
         return None, info
 
     def scale(key, value):
@@ -130,18 +145,10 @@ def _edit(events, notes, groups, attacks, controls, threshold):
             limits[key] += 1
         return bounded
 
-    # Each chord moves as a unit. Interpolate controllers only in the gaps
-    # between chords so the original attack spreads and pedal alignment survive.
-    times, shifts = [], []
-    shift = 0
-    for i, (group, attack) in enumerate(zip(groups, attacks)):
-        for note in group:
-            times.append(note["onset"])
-            shifts.append(shift)
-        if "ioi_ms" not in attack:
-            break
+    intervals = []
+    for i, attack in enumerate(attacks[:-1]):
         ioi = attack["ioi_ms"]
-        gap = groups[i + 1][0]["onset"] - group[0]["onset"]
+        gap = groups[i + 1][0]["onset"] - groups[i][0]["onset"]
         # Keep distinct attacks separate, even when expanding fast deviations.
         minimum = min(ioi, max(80, ioi - gap + threshold + 1))
         interval = limit("pace", scale("pace", ioi), minimum, float("inf"))
@@ -151,7 +158,18 @@ def _edit(events, notes, groups, attacks, controls, threshold):
             # A zero/negative rate would imply an infinite or reversed interval.
             rate = limit("density", rate, count_ms / max(10000, interval), count_ms / minimum)
             interval = count_ms / rate
-        shift += interval - ioi
+        intervals.append(interval)
+
+    # Interpolate controllers between chords. All subsequent material moves
+    # by the final accumulated shift, preserving the spacing after the edit.
+    times, shifts = [], []
+    shift = 0
+    for i, group in enumerate(groups):
+        for note in group:
+            times.append(note["onset"])
+            shifts.append(shift)
+        if i < len(intervals):
+            shift += intervals[i] - attacks[i]["ioi_ms"]
 
     def retime(t):
         i = bisect_right(times, t)
@@ -164,22 +182,24 @@ def _edit(events, notes, groups, attacks, controls, threshold):
 
     edited = [{**event, "t": retime(event["t"])} for event in events]
     last_off = {}
-    for note in notes:
+    for index, note in enumerate(notes):
+        key = (note["channel"], note["pitch"])
+        inside = start <= index < end
         on = edited[note["_on"]]
-        velocity = limit("velocity", scale("velocity", note["velocity"]), 1, 127)
-        on["data"] = [*on["data"][:2], int(velocity + 0.5)]
+        if inside:
+            velocity = limit("velocity", scale("velocity", note["velocity"]), 1, 127)
+            on["data"] = [*on["data"][:2], int(velocity + 0.5)]
         if note.get("open"):
             continue
-        duration = scale("articulation", note["duration"])
-        key = (note["channel"], note["pitch"])
+        duration = scale("articulation", note["duration"]) if inside else note["duration"]
         # Keep releases FIFO for overlapping strikes of the same key.
         earliest = max(on["t"] + min(1, note["duration"]), last_off.get(key, 0))
         off = edited[note["_off"]]
         if on["t"] == note["onset"] and duration == note["duration"]:
-            end = note["offset"]
+            release = note["offset"]
         else:
-            end = on["t"] + duration
-        off["t"] = last_off[key] = limit("articulation", end, earliest, float("inf"))
+            release = on["t"] + duration
+        off["t"] = last_off[key] = limit("articulation", release, earliest, float("inf"))
     return sorted(edited, key=lambda event: event["t"]), info
 
 
@@ -208,18 +228,20 @@ def _local(values, t, half_window, key="t"):
     return values[lo:hi]
 
 
-def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=70, controls_json=None):
+def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=70,
+                   controls_json=None, selection_json=None, tail_ms=0):
     """Return JSON with reconstructed notes and time-varying expressive features."""
     events = json.loads(events_json) if isinstance(events_json, str) else events_json
     events = sorted(events, key=lambda e: e["t"])
     controls = json.loads(controls_json) if isinstance(controls_json, str) else controls_json
-    notes, pedals = _reconstruct(events)
+    selection = json.loads(selection_json) if isinstance(selection_json, str) else selection_json
+    notes, pedals = _reconstruct(events, tail_ms)
     groups = _attack_groups(notes, chord_threshold_ms)
     attacks = _attacks(groups)
-    edited, edits = _edit(events, notes, groups, attacks, controls or {}, chord_threshold_ms)
+    edited, edits = _edit(events, notes, groups, attacks, controls or {}, chord_threshold_ms, selection)
     if edited is not None:
         events = edited
-        notes, pedals = _reconstruct(events)
+        notes, pedals = _reconstruct(events, tail_ms)
         groups = _attack_groups(notes, chord_threshold_ms)
         attacks = _attacks(groups)
     for note in notes:
@@ -228,7 +250,7 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
     articulation = _articulation_values(groups, attacks)
     pedal_times = [p["t"] for p in pedals]
 
-    end_t = float(events[-1]["t"]) if events else 0.0
+    end_t = float(events[-1]["t"]) + tail_ms if events else 0.0
 
     half = max(100.0, float(window_ms) / 2.0)
     step = max(50.0, float(step_ms))
@@ -298,6 +320,6 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
             "window_ms": window_ms,
             "step_ms": step_ms,
             "chord_threshold_ms": chord_threshold_ms,
-            "version": "0.2.0",
+            "version": "0.3.0",
         },
     }, separators=(",", ":"))

@@ -11,8 +11,9 @@ def note(t, pitch, velocity, duration, channel=0):
             {"t": t + duration, "data": [0x80 | channel, pitch, 45]}]
 
 
-def analyze(events, **controls):
-    return json.loads(analyze_events(json.dumps(events), controls_json=json.dumps(controls)))
+def analyze(events, selection=None, **controls):
+    return json.loads(analyze_events(json.dumps(events), controls_json=json.dumps(controls),
+                                     selection_json=json.dumps(selection)))
 
 
 class VariationTests(unittest.TestCase):
@@ -105,6 +106,72 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(result["notes"][1]["duration"], 130)
         self.assertEqual(result["edited_events"][-1]["data"], [0x91, 63, 0])
         self.assertEqual(analyze([])["notes"], [])
+
+
+class SectionTests(unittest.TestCase):
+    def setUp(self):
+        self.events = (note(0, 60, 31, 710) + note(500, 62, 42, 250)
+                       + note(900, 64, 53, 300) + note(1500, 65, 77, 220)
+                       + note(2000, 67, 87, 510))
+        self.section = {"firstNote": 1, "endNote": 4}
+
+    def test_strikes_include_start_exclude_end_and_use_local_defaults(self):
+        result = analyze(self.events, self.section, velocity={"gain": 0}, articulation={"gain": 0})
+        self.assertEqual(result["edits"]["selected_notes"], 3)
+        self.assertEqual(result["edits"]["axes"]["articulation"], 250)
+        self.assertEqual(result["edits"]["axes"]["density"], 2.5)
+        self.assertEqual([n["velocity"] for n in result["notes"]], [31, 64, 64, 64, 87])
+        self.assertEqual([n["duration"] for n in result["notes"]], [710, 250, 250, 250, 510])
+
+    def test_pace_and_density_redistribute_attacks_and_interpolate_pedal_times(self):
+        events = self.events + [{"t": t, "data": [0xb0, 64, 127]} for t in (200, 700, 2100)]
+        for controls in ({"pace": {"gain": 0, "axis": 120}}, {"density": {"gain": 0, "axis": 2}}):
+            with self.subTest(controls=controls):
+                result = analyze(events, self.section, **controls)
+                self.assertEqual([n["onset"] for n in result["notes"]], [0, 500, 1000, 1500, 2000])
+                self.assertEqual([n["duration"] for n in result["notes"]], [710, 250, 300, 220, 510])
+                self.assertEqual([p["t"] for p in result["pedal"]], [200, 750, 2100])
+                self.assertEqual(result["summary"]["duration_ms"], 2510)
+
+    def test_expansion_moves_following_material_without_changing_its_spacing(self):
+        events = self.events + [{"t": 2100, "data": [0xb0, 64, 0]}]
+        result = analyze(events, self.section, pace={"gain": 0, "axis": 20})
+        self.assertEqual([n["onset"] for n in result["notes"]], [0, 500, 3500, 6500, 7000])
+        self.assertEqual(result["notes"][-2]["duration"], 220)
+        self.assertEqual(result["notes"][-1]["duration"], 510)
+        self.assertEqual(result["summary"]["duration_ms"], 7510)
+        self.assertEqual(result["pedal"], [{"t": 7100, "value": 0}])
+        self.assertEqual(result["edits"]["selected_notes"], 3)
+        self.assertEqual(len(result["attacks"]), 5)
+
+    def test_compression_preserves_chords_and_applies_to_the_selected_releases(self):
+        events = (note(480, 60, 42, 150) + note(510, 64, 56, 150)
+                  + note(900, 62, 72, 200) + note(1300, 65, 59, 820)
+                  + note(1980, 69, 73, 300) + note(2020, 72, 48, 320))
+        result = analyze(events, {"firstNote": 1, "endNote": 5}, pace={"gain": 0, "axis": 200},
+                         articulation={"axis": 100, "gain": 0})
+        self.assertEqual([n["onset"] for n in result["notes"]], [480, 510, 900, 1200, 1880, 1920])
+        self.assertEqual([n["offset"] for n in result["notes"]], [630, 610, 1000, 1300, 1980, 2240])
+        self.assertEqual([a["size"] for a in result["attacks"]], [2, 1, 1, 2])
+
+    def test_empty_section_and_note_crossing_both_edges(self):
+        result = analyze(self.events, {"startMs": 100, "endMs": 400}, velocity={"gain": 2})
+        self.assertIsNone(result["edited_events"])
+        self.assertEqual(result["edits"]["selected_notes"], 0)
+        self.assertEqual(result["notes"], analyze(self.events)["notes"])
+
+    def test_editing_the_final_release_updates_the_timeline_extent(self):
+        result = analyze(self.events, {"startMs": 1900, "endMs": 2510},
+                         articulation={"gain": 0, "axis": 150})
+        self.assertEqual(result["notes"][-1]["offset"], 2150)
+        self.assertEqual(result["summary"]["duration_ms"], 2150)
+        self.assertEqual(result["notes"][:-1], analyze(self.events)["notes"][:-1])
+
+    def test_record_stop_sets_loop_length_and_closes_held_notes(self):
+        events = [{"t": 0, "data": [144, 60, 75]}]
+        result = json.loads(analyze_events(events, tail_ms=825))
+        self.assertEqual(result["notes"][0]["duration"], 825)
+        self.assertEqual(result["summary"]["duration_ms"], 825)
 
 
 if __name__ == "__main__":

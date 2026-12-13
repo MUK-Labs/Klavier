@@ -120,3 +120,87 @@ test("a failed output or delayed timer stops the run and reports a reason", asyn
   assert.match(messages[1], /busy/);
   assert.equal(player.playing, false);
 });
+
+test("selection plays only its strikes and restores the pedal at each loop boundary", async () => {
+  const { player, port, advance, sent } = setup();
+  const events = [
+    { t: 10, data: [144, 60, 55] }, { t: 30, data: [176, 64, 110] },
+    { t: 100, data: [144, 60, 89] }, { t: 120, data: [128, 60, 0] },
+    { t: 300, data: [144, 67, 55] }, { t: 350, data: [128, 60, 0] },
+  ];
+  player.loop = true;
+  await player.play(port, events, { startMs: 100, endMs: 300 });
+  advance(460);
+  assert.equal(player.positionMs, 140);
+  assert.deepEqual(sent.filter(e => e.data[0] === 144).map(e => e.t), [1020, 1220, 1420]);
+  assert.deepEqual(sent.slice(0, 6).map(e => e.data), [
+    [176, 64, 110], [144, 60, 89], [128, 60, 0], [176, 64, 0], [176, 64, 110], [144, 60, 89],
+  ]);
+  player.loop = false;
+  advance(500);
+  assert.equal(player.active, false);
+  assert.equal(sent.length, 12);
+});
+
+test("pause silences notes and pedals, freezes the cursor and resumes from that point", async () => {
+  const { player, port, advance, sent } = setup();
+  await player.play(port, phrase);
+  advance(60);
+  player.pause();
+  assert.ok(player.paused && !player.playing);
+  assert.equal(player.positionMs, 40);
+  assert.deepEqual(sent.slice(-4).map(e => e.data), [[131, 60, 0], [131, 65, 0], [179, 64, 0], [179, 123, 0]]);
+  const mark = sent.length;
+  advance(5000);
+  assert.equal(player.positionMs, 40);
+  assert.equal(sent.length, mark);
+  player.resume();
+  assert.deepEqual(sent.slice(mark).map(e => e.data), [[179, 64, 127], [147, 60, 42], [147, 65, 77]]);
+  advance(500);
+  assert.equal(sent.at(-1).t, 6060 + 20 + 400 - 40);
+  assert.ok(!player.active);
+});
+
+test("whole take loop respects trailing silence, Stop cancels a paused loop", async () => {
+  const { player, port, advance, sent } = setup();
+  await player.play(port, phrase, null, 550);
+  player.loop = true;
+  advance(1200);
+  assert.deepEqual(sent.filter(e => e.data[2] === 42).map(e => e.t), [1032.25, 1582.25, 2132.25]);
+  player.pause();
+  player.stop();
+  const count = sent.length;
+  player.resume();
+  advance(5000);
+  assert.equal(sent.length, count);
+  assert.equal(player.active, false);
+});
+
+test("a slightly late loop callback still releases before the next attack on the same clock", async () => {
+  const { player, port, sent, stall } = setup();
+  player.loop = true;
+  await player.play(port, [{ t: 0, data: [144, 60, 55] }], null, 250);
+  stall(275);
+  assert.deepEqual(sent, [
+    { t: 1020, data: [144, 60, 55] },
+    { t: 1270, data: [128, 60, 0] },
+    { t: 1270, data: [144, 60, 55] },
+  ]);
+  player.stop();
+});
+
+test("pausing while the port opens keeps playback silent until resume", async () => {
+  const { player, port, advance, sent } = setup();
+  let open;
+  port.open = () => new Promise(resolve => { open = resolve; });
+  const pending = player.play(port, phrase);
+  player.pause();
+  open();
+  await pending;
+  advance(1000);
+  assert.equal(player.positionMs, 0);
+  assert.equal(sent.length, 0);
+  player.resume();
+  advance(1000);
+  assert.deepEqual(sent.map(e => e.data), phrase.slice(1).map(e => e.data));
+});

@@ -37,3 +37,12 @@ test("releases held keys on their original channels at the end of the take", () 
   ]);
   assert.deepEqual([...file.slice(-8)], [30, 0x81, 60, 0, 0, 0xff, 0x2f, 0]);
 });
+
+test("export keeps the rest between the last release and the recording stop", () => {
+  const file = midiFile([
+    { t: 0, data: [0x90, 60, 64] },
+    { t: 100, data: [0x80, 60, 0] },
+  ], 350);
+  // 250 ms of rest at two ticks per millisecond.
+  assert.deepEqual([...file.slice(-5)], [0x83, 0x74, 0xff, 0x2f, 0]);
+});

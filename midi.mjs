@@ -20,7 +20,7 @@ export function* noteOffs(held) {
 
 // Format 0 at 120 BPM and 1000 ticks/quarter. Round absolute timestamps to
 // half-milliseconds before differencing, so a long performance stays in sync.
-export function midiFile(events) {
+export function midiFile(events, duration = events.at(-1)?.t ?? 0) {
   const track = [0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20];
   let tick = 0;
   function advance(ms) {
@@ -39,7 +39,7 @@ export function midiFile(events) {
     track.push(...event.data);
     trackHeldNotes(held, event.data);
   }
-  advance(events.at(-1)?.t ?? 0);
+  advance(duration);
   for (const off of noteOffs(held)) track.push(...off, 0);
   track.push(0xff, 0x2f, 0);
   const size = track.length;

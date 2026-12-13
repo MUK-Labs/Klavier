@@ -2,10 +2,10 @@
 
 A static, local-first web application for live MIDI visualization aimed at expressive-performance pedagogy and artistic research.
 
-## v0.2 features
+## v0.3 features
 
-- Web MIDI input selection and live recording
-- MIDI out for original and edited takes on an external instrument
+- Web MIDI recording triggered by Space or the first incoming MIDI message
+- MIDI output with pause, resume and looping for a whole take or a selected passage
 - Python feature extraction in the browser through **Pyodide** and a Web Worker
 - Raw MIDI preservation
 - Time-varying descriptors:
@@ -18,11 +18,18 @@ A static, local-first web application for live MIDI visualization aimed at expre
   - chord onset spread (included in exported analysis)
 - Full-width **Expressive timeline** with optional MIDI marks and a **Variability** view
 - Optional **Performance Worm** (pace × velocity)
-- Four independent variation controls with editable axes, original comparison and reset
+- Four variation controls with editable axes, individual resets and a draggable timeline selection
 - Automatic local session persistence in IndexedDB when recording stops
 - Reopen/delete previous sessions
 - MIDI export of the selected performance, JSON export of raw data, controls and analysis, and CSV export of curves and rates
 - Demo performance for testing without a keyboard
+
+## Record a take
+
+1. Choose **Connect MIDI** and select the keyboard under **MIDI in**.
+2. Choose **Start on** and click **Record** to arm. The current take stays available until recording starts. Click **Disarm** or press **Esc** to cancel.
+3. With **Spacebar**, press Space to start. With **First MIDI message**, the first message from the selected input starts the take and is captured at time zero. This includes pedals, MIDI clock and active sensing if the device sends them.
+4. Press Space or the recording **Stop** button to finish either way. The recording includes the rest between the last event and your stop gesture, so you can set the loop length as you play.
 
 ## Try a variation
 
@@ -41,17 +48,30 @@ In **Shape variation**, every slider applies `axis + gain × (value − axis)` t
 
 Clear a length or density axis to restore its automatic value. Pace applies first. Density then changes attack spacing, so adjusting it can also change pace. Both preserve chord membership, within-chord timing and note counts. The curves are recalculated from the resulting notes. For example, equal note lengths can still produce different articulation ratios if the spacing changes.
 
-**Show original** temporarily bypasses the edits. **Reset all** restores the four axes and sliders. **Save now** keeps the controls with the original recording. Older sessions acquire the new measurements when reopened.
+**Show original** temporarily bypasses the edits. **Reset** in one box restores its 1× gain and default axis. **Reset all** restores all four boxes. Both keep any selection. **Save now** keeps the controls and selection with the original recording. Older sessions acquire the new measurements when reopened.
 
-**Export MIDI** writes the displayed performance as a single-track MIDI file with half-millisecond resolution. It includes channel messages and closes any held notes at the end. Use **Export JSON** for the complete original event stream, the settings and the analysis, including `edited_events` when edits are active. **Export CSV** includes all four signed rates alongside the descriptor values.
+### Vary a section
+
+After recording, drag across any lane of the timeline in either direction. **Select section** also gives you a starting range in the middle of the take. Drag either edge of the shaded region to adjust it. With a handle focused, use the arrow keys to move it by 10 ms or Shift and an arrow key for 100 ms. Escape cancels a drag.
+
+The four controls now apply to the selected notes. The highlight follows those notes as the passage expands or contracts, including when you switch between **Original** and **Variation**. Later notes and pedal messages move together by the change in passage length. Their spacing stays the same.
+
+Velocity and articulation apply to notes struck inside the selection, even if they end outside it. The automatic length and density axes use the first selected note and the first interval between fully selected attacks. Pace and density need at least two complete attacks. The smoothed curves can change near either edge because each measurement includes nearby notes.
+
+Moving the handles reapplies the current settings to the new selection from the original recording. **Whole take** lets you hear the passage in context while keeping the edits local. **Clear selection** applies the controls to the entire take.
+
+**Export MIDI** writes the full displayed take regardless of playback range, as a single-track MIDI file with half-millisecond resolution. It includes channel messages and closes any held notes at the end. Use **Export JSON** for the complete original event stream, the settings and the analysis, including `edited_events` when edits are active. **Export CSV** includes all four signed rates alongside the descriptor values.
 
 ## Play through MIDI out
 
 1. Connect the piano or its MIDI interface to the computer. Choose **Connect MIDI** and allow access in the browser.
 2. Under **MIDI out**, select the port connected to the instrument. Playback works with no MIDI input attached. The app remembers the selected output ID and waits for you to press **Play**.
 3. Record a take, reopen a session or choose **Demo performance**. Move a variation slider away from 1× to enable **Variation**.
-4. Choose **Original** or **Variation**, then **Play**. The source buttons and **Show original** stay in sync. The timeline, MIDI output and MIDI export use the same take.
-5. Press **Stop** or **Esc** to end playback. Switching versions or outputs, changing an edit or loading another take stops playback. Press **Play** again to start from the beginning.
+4. Choose **Original** or **Variation**. The source buttons and **Show original** stay in sync. Selecting a passage defaults playback to **Selection**. Switching between **Selection** and **Whole take** during playback starts the new range from its beginning.
+5. Press **Play** or Space to start, pause or resume. Toggle **Loop** to repeat the chosen range. Turning it off lets the current pass finish.
+6. Press **Stop** or **Esc** to end playback. Switching versions or outputs, changing an edit or loading another take stops playback.
+
+Selection playback restores the pedal state at the left edge and plays only notes struck in the range. At the right edge, held notes and pedals are released before the next pass. Pausing also releases them. Resuming restores pedal positions and replays keys that were held, so you may hear a fresh attack.
 
 The app preserves the recorded channels, velocities, controllers, pedal messages and timing of the selected version. Configure the receiving instrument to listen on the recorded channels. System messages such as MIDI clock and active sensing are excluded. Recording and playback are mutually exclusive, and incoming MIDI is never forwarded live.
 
@@ -137,6 +157,8 @@ Canvas visualizations
 - `styles.css` — visual design
 - `app.js` — MIDI capture, controls, storage and exports
 - `timeline.js` — timeline and Worm rendering
+- `selection.js` — timeline selection, handles and keyboard controls
+- `passage.mjs` — selection anchors and their positions in each version of a take
 - `midi.mjs` — MIDI channel messages, held notes and Standard MIDI File encoding
 - `playback.mjs` — timestamped Web MIDI output and transport cleanup
 - `pyworker.mjs` — Pyodide Web Worker
@@ -144,7 +166,7 @@ Canvas visualizations
 
 ## Tests
 
-Run the analyzer, MIDI playback and export tests from the project root. Playback tests use a simulated clock and port.
+Run the analyzer, selection, MIDI playback and export tests from the project root. Playback tests use a simulated clock and port.
 
 ```bash
 python3 -B -m unittest discover -s tests
