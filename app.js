@@ -6,6 +6,7 @@ import { anchorPassage, passageRange } from "./passage.mjs";
 import { VariationGrid } from "./variation-grid.js";
 import { Comparison } from "./compare.js";
 import { GainCurves } from "./gain-curves.js";
+import { ScorePanel } from "./score.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,15 +46,17 @@ const player = new MidiPlayer(message => {
 });
 
 const envelopes = new GainCurves(controlsChanged);
+const measures = [...lanes, { key: "microtiming", label: "Microtiming", maxGain: 5 }];
 const settings = {
   get windowMs() { return Number($("windowRange").value); },
   stepMs: 200,
   chordThresholdMs: 70,
   get controls() {
-    return Object.fromEntries(lanes.map(({ key }) => {
+    return Object.fromEntries((scores.reference ? measures : lanes).map(({ key }) => {
       const axis = $(key + "Axis");
       return [key, {
-        axis: axis.validity.valid && axis.value ? axis.valueAsNumber : null,
+        ...(key === "microtiming" ? { reference: axis.value } :
+          { axis: axis.validity.valid && axis.value ? axis.valueAsNumber : null }),
         gain: $(key + "Gain").valueAsNumber,
         ...(envelopes.curves[key] ? { curve: envelopes.curves[key] } : {}),
       }];
@@ -69,13 +72,25 @@ const axes = {
   pace: { label: "Axis · BPM", min: 20, max: 360, initial: 64 },
   articulation: { label: "Length axis · ms", min: 1, max: 60000, auto: "First note · ms" },
   density: { label: "Axis · notes/s", min: 0.01, max: 1000, auto: "First attack · notes/s" },
+  microtiming: { initial: "span" },
 };
 
 function createControls() {
-  for (const { key, label } of lanes) {
+  for (const { key, label, maxGain = 2 } of measures) {
     const axis = axes[key];
     const card = document.createElement("article");
     card.className = key;
+    const axisField = key === "microtiming" ?
+      `<label class="axis-label"><span>Tempo</span>
+        <select id="microtimingAxis" aria-label="Score tempo reference">
+          <option value="span">Whole span</option>
+          <option value="bars">By bar</option>
+        </select>
+      </label>` :
+      `<label class="axis-label"><span>${axis.label}</span>
+        <input id="${key}Axis" aria-label="${label} ${axis.label}" type="number"
+          min="${axis.min}" max="${axis.max}" step="${key === "velocity" ? 1 : "any"}" />
+      </label>`;
     card.innerHTML = `
       <div class="gain-label">
         <label for="${key}Gain">${label}</label>
@@ -84,17 +99,15 @@ function createControls() {
           title="Reset ${label.toLowerCase()} gain and axis"><span aria-hidden="true">↺</span> Reset</button>
       </div>
       <div>
-        <input id="${key}Gain" type="range" min="0" max="2" step="0.01" value="1" />
-        <div class="range-ticks" aria-hidden="true"><span>0×</span><span>1×</span><span>2×</span></div>
+        <input id="${key}Gain" type="range" min="0" max="${maxGain}" step="0.01" value="1" />
+        <div class="range-ticks" aria-hidden="true">${Array.from({ length: maxGain + 1 },
+          (_, i) => `<span>${i}×</span>`).join("")}</div>
       </div>
       <button class="edit-curve" id="${key}EditCurve" aria-label="Edit ${label.toLowerCase()} curve" hidden>
         <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path class="gain-line"/></svg>
         Edit curve
       </button>
-      <label class="axis-label"><span>${axis.label}</span>
-        <input id="${key}Axis" aria-label="${label} ${axis.label}" type="number"
-          min="${axis.min}" max="${axis.max}" step="${key === "velocity" ? 1 : "any"}" />
-      </label>
+      ${axisField}
       <label class="check curve-toggle"><input type="checkbox" id="${key}Curve" aria-label="${label} gain curve"/> Gain curve</label>`;
     $("controls").appendChild(card);
     envelopes.add(key, label);
@@ -103,6 +116,10 @@ function createControls() {
       controlsChanged();
     };
     const input = $(key + "Axis");
+    if (key === "microtiming") {
+      input.onchange = () => { resetScale(key); input.blur(); };
+      continue;
+    }
     if (axis.auto) input.title = "Clear to use the " + axis.auto.split(" · ")[0].toLowerCase();
     input.onchange = () => {
       if (!input.validity.valid || !input.value) input.value = axis.initial ?? "";
@@ -121,11 +138,11 @@ function restoreControl(key, saved = {}) {
   resetScale(key);
   envelopes.restore(key, saved.curve);
   $(key + "Gain").value = saved.gain ?? 1;
-  $(key + "Axis").value = saved.axis ?? axes[key].initial ?? "";
+  $(key + "Axis").value = saved.reference ?? saved.axis ?? axes[key].initial ?? "";
 }
 
 function restoreControls(saved = {}) {
-  for (const { key } of lanes) restoreControl(key, saved.controls?.[key]);
+  for (const { key } of measures) restoreControl(key, saved.controls?.[key]);
   $("bypass").checked = saved.bypass || false;
   updateControls();
 }
@@ -145,15 +162,22 @@ function controlsChanged() {
 
 function updateControls() {
   const controls = settings.controls;
-  $("bypass").disabled = !Object.values(controls).some(c =>
-    c.curve?.enabled ? c.curve.points.some(point => point[1] !== 1) : c.gain !== 1);
+  const timing = scores.positions && state.analysis?.edits?.timing;
+  const available = !!timing?.adjustable;
+  $("controls").classList.toggle("with-timing", !!timing);
+  $("microtimingGain").closest("article").hidden = !timing;
+  if (!timing && envelopes.key === "microtiming") envelopes.close();
+  $("bypass").disabled = !Object.entries(controls).some(([key, c]) =>
+    (key !== "microtiming" || available) &&
+    (c.curve?.enabled ? c.curve.points.some(point => point[1] !== 1) : c.gain !== 1));
   $("curveSpan").textContent = "Time runs from the first to the last recorded strike " +
     (state.selection ? "in the selection." : "in the take.") + " Intervals use their midpoint.";
   const original = $("bypass").disabled || settings.bypass;
   $("originalSource").setAttribute("aria-pressed", String(original));
   $("variationSource").setAttribute("aria-pressed", String(!original));
   $("variationSource").disabled = $("bypass").disabled;
-  for (const { key } of lanes) {
+  for (const { key } of measures) {
+    if (!controls[key]) continue;
     envelopes.update(key);
     const text = controls[key].curve?.enabled ? "Curve" : controls[key].gain.toFixed(2) + "×";
     $(key + "Reset").disabled = !controls[key].curve && controls[key].gain === 1 &&
@@ -167,12 +191,26 @@ function updateControls() {
       input.previousElementSibling.textContent = input.value ? axes[key].label : axes[key].auto;
     }
   }
+  $("microtimingGain").disabled = !available || !!controls.microtiming?.curve?.enabled;
+  $("microtimingCurve").disabled = !available && !controls.microtiming?.curve?.enabled;
+  $("timingKey").hidden = !timing;
+  if (timing) {
+    $("timingReference").textContent = !timing.matched ? "Match at least two distinct score positions." :
+      !available ? "Choose a longer passage with at least three matched strikes." :
+      (timing.reference === "bars" ? "The first matched strike in each new bar helps set the tempo." :
+        "The first and last matched strikes set the tempo.") + " Faint dots show deviations at 1×.";
+    const count = state.analysis.edits.limited.microtiming;
+    $("timingLimit").textContent = count ? count + " limited to preserve strike order." : "";
+  }
   const limited = Object.values(state.analysis?.edits?.limited || {}).reduce((a, b) => a + b, 0);
   $("limitNote").textContent = limited ? `${limited} adjustment${limited === 1 ? "" : "s"} limited.` : "";
 }
 
 function setSessionActions(enabled) {
+  if (enabled && !state.recording) scores.update(state.events, state.analysis.notes);
+  if (scheduleTimer) enabled = false;
   state.sessionReady = enabled;
+  $("exportAlignment").disabled = !enabled || !scores.reference?.pairs || state.recording;
   showSelection(currentRange(), enabled && !state.recording, enabled ? state.analysis?.edits?.selected_notes : null);
   for (const id of ["saveButton", "exportJson", "exportCsv", "exportMidi"]) $(id).disabled = !enabled;
   updateTransport();
@@ -184,6 +222,7 @@ function currentRange() {
 
 function changeSelection(range, newPassage = false) {
   player.stop();
+  resetScale("microtiming");
   // Drawing a fresh passage selects it for playback. Resizing keeps the chosen scope.
   if (newPassage || !state.selection || !range) state.selectionOnly = Boolean(range);
   state.selection = anchorPassage(range, state.analysis.notes, state.analysis.summary.duration_ms);
@@ -192,11 +231,16 @@ function changeSelection(range, newPassage = false) {
 }
 
 const worker = new Worker("./pyworker.mjs", { type: "module" });
+const scores = new ScorePanel(worker, download, () => {
+  if (!scores.positions) restoreControl("microtiming");
+  updateControls();
+  scheduleAnalysis();
+});
 const comparison = new Comparison(worker, getSessions, () => [
   { id: "example-a", name: "Example · Take A", events: demoEvents(), demo: true },
   { id: "example-b", name: "Example · Take B", events: demoEvents(true), demo: true },
 ]);
-const grid = new VariationGrid(lanes, worker, {
+const grid = new VariationGrid(measures, worker, {
   pick(play) {
     stopPlayback();
     state.pendingCell = play && Boolean(state.output);
@@ -255,10 +299,12 @@ $("gridTab").onclick = () => {
   if (grid.blind.active) return grid.backToGrid();
   if (grid.active) return;
   stopPlayback();
-  grid.open(state.events, { ...settings }, $("sessionTitle").value, state.analysis.edits.selected_notes);
+  grid.open(state.events, { ...settings, positions: state.analysis.edits.timing?.adjustable ? scores.positions : null },
+    $("sessionTitle").value, state.analysis.edits.selected_notes);
 };
 
 worker.onmessage = (e) => {
+  if (e.data.type === "score" || e.data.type === "align") return scores.receive(e.data);
   if (e.data.type === "compare") return comparison.receive(e.data);
   if (e.data.type === "grid") return grid.receive(e.data);
   if (e.data.id != null && e.data.id !== state.requestId) return;
@@ -298,6 +344,9 @@ worker.onerror = (error) => {
 };
 
 function updateRecordAvailability() {
+  for (const id of ["importScore", "demoScore", "alignScore", "removeScore"]) {
+    $(id).disabled = state.recording || state.armed;
+  }
   $("compareTab").disabled = state.recording || state.armed;
   const record = $("recordButton");
   record.disabled = !state.recording && !state.armed && (player.active || !(state.workerReady && state.input));
@@ -622,11 +671,11 @@ function requestAnalysis() {
     type: "analyze",
     id: ++state.requestId,
     events: state.events,
-    settings: { ...settings },
+    settings: { ...settings, positions: scores.positions },
   });
 }
 
-function clearSession(keepControls = false) {
+function clearSession(keepControls = false, demo = false) {
   if (grid.active) showTimeline();
   player.stop();
   if (state.armed) setArmed(false);
@@ -634,6 +683,7 @@ function clearSession(keepControls = false) {
   // Switching takes can invalidate a pending final analysis. Save the raw
   // take and settings now and let loadSession rebuild it when reopened.
   if (state.autoSavePending) saveSession(true, null);
+  scores.reset(keepControls, demo);
   clearTimeout(scheduleTimer);
   scheduleTimer = null;
   ++state.requestId;
@@ -675,7 +725,7 @@ function demoEvents(alternate = false) {
 }
 
 function makeDemo() {
-  clearSession(true);
+  clearSession(true, true);
   state.events = demoEvents();
   $("sessionTitle").value = "Demo phrase";
   requestAnalysis();
@@ -700,6 +750,7 @@ async function saveSession(silent = false, analysis = state.analysis) {
     createdAt: state.sessionCreatedAt || new Date().toISOString(),
     midiDevice: state.input?.name || "unknown / demo",
     events: state.events.slice(),
+    scoreReference: scores.reference,
     analysis,
     settings: { ...settings },
     formatVersion: 3,
@@ -738,7 +789,8 @@ async function refreshSessions() {
     const dur = (s.analysis?.summary?.duration_ms ?? s.events.at(-1)?.t ?? 0) / 1000;
     item.innerHTML = `<div><strong></strong><small></small></div><button class="delete" title="Delete session">×</button>`;
     item.querySelector("strong").textContent = s.title;
-    item.querySelector("small").textContent = `${new Date(s.createdAt).toLocaleString()} · ${dur.toFixed(1)} s · ${s.events.length} MIDI events`;
+    item.querySelector("small").textContent = `${new Date(s.createdAt).toLocaleString()} · ${dur.toFixed(1)} s · ${s.events.length} MIDI events` +
+      (s.scoreReference ? " · Score" : "");
     item.querySelector("div").onclick = () => loadSession(s);
     item.querySelector("button").onclick = async (e) => { e.stopPropagation(); await deleteSession(s.id); };
     list.appendChild(item);
@@ -746,7 +798,9 @@ async function refreshSessions() {
 }
 
 function loadSession(session) {
+  const staged = !state.events.length && scores.reference;
   clearSession();
+  if (session.scoreReference || staged) scores.attach(session.scoreReference || staged);
   state.events = session.events || [];
   state.tailMs = session.settings?.tailMs ?? 0;
   state.selection = session.settings?.selection ?? null;
@@ -792,6 +846,7 @@ function exportJson() {
     title: $("sessionTitle").value,
     exportedAt: new Date().toISOString(),
     events: state.events,
+    scoreReference: scores.reference,
     analysis: state.analysis,
     settings: { ...settings },
   };

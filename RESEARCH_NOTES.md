@@ -74,6 +74,21 @@ The editor limits short intervals to keep attacks distinct and avoids shrinking 
 
 When enabled, a gain curve replaces the scalar gain in the same equations. Position is elapsed original time divided by the span between the first and last selected strikes. A single simultaneous attack uses position zero. Key properties use onset time and intervals use their original midpoint. Within each segment of the curve the interpolation parameter is linear, exponential `(9^t − 1) / 8`, or logarithmic `log(1 + 8t) / log(9)`. Drawing creates piecewise linear segments.
 
+### Score-relative timing
+
+Each matched strike has a written onset `q` in quarter notes and a performed onset `t` in milliseconds after pace and density edits. For two anchors `(q₀, t₀)` and `(q₁, t₁)` the timing lane uses
+
+```text
+expected_ms       = t₀ + (q − q₀) × (t₁ − t₀) / (q₁ − q₀)
+base_deviation_ms = t − expected_ms
+requested_onset   = expected_ms + microtiming_gain × base_deviation_ms
+deviation_ms      = displayed_onset − expected_ms
+```
+
+Whole span anchors the first and last matched strikes. By bar adds the first matched strike in each new bar strictly between those written positions. Selecting a passage refits the reference inside it. The rest of the lane uses the full take’s reference. Changing the reference changes what counts as a deviation. A gradual accelerando can appear as a large deviation under Whole span even if the player follows a steady pulse within each bar.
+
+Each chord tone contributes its own observation at the same written position. The lane’s RMS is the square root of the mean of squared displayed deviations across matched strikes, including anchors. This gives denser chords more weight. Extra and unplayed notes contribute no observations. The gain operates on individual strikes and can change the chord groups used by the score-free descriptors. The app preserves strike order, allows written chord tones to coincide and reports constrained shifts in `edits.limited.microtiming`.
+
 ## Comparing two takes
 
 Compare uses matched notes across the entire performance. It excludes leading silence and the release tail when computing relative position. For take `k`, position is `r_k = (onset − first onset) / (last onset − first onset)`. If all onsets coincide, position is 0.5. Both values in a pair are displayed at `(r_A + r_B) / 2`.

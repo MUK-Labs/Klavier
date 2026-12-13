@@ -210,7 +210,85 @@ def _gain_at(curve, position):
     return y0 + (y1 - y0) * t
 
 
-def _edit(events, notes, groups, attacks, controls, threshold, selection):
+def _reference_times(times, positions, indices, by_bar):
+    """Interpolate elapsed time against written quarters, never against note rank."""
+    if len(indices) < 2:
+        return {}
+    first, last = indices[0], indices[-1]
+    if positions[last][0] <= positions[first][0] or times[last] <= times[first]:
+        return {}
+    anchors = [first]
+    if by_bar:
+        for i in indices[1:-1]:
+            q, bar = positions[i]
+            if bar != positions[anchors[-1]][1] and positions[anchors[-1]][0] < q < positions[last][0]:
+                anchors.append(i)
+    anchors.append(last)
+    reference = {}
+    segment = 0
+    for i in indices:
+        q = positions[i][0]
+        while q > positions[anchors[segment + 1]][0]:
+            segment += 1
+        left, right = anchors[segment:segment + 2]
+        a, b = positions[left][0], positions[right][0]
+        reference[i] = times[right] if q == b else times[left] + (times[right] - times[left]) * (q - a) / (b - a)
+    return reference
+
+
+def _score_timing(times, positions, start, end, control, progress, info):
+    """Use a fixed score clock for every gain, including the unmodified lane."""
+    matched = [i for i, point in enumerate(positions) if point is not None]
+    by_bar = control.get("reference") == "bars"
+    expected = _reference_times(times, positions, matched, by_bar)
+    inside = [i for i in matched if start <= i < end]
+    local = expected if inside == matched else _reference_times(times, positions, inside, by_bar)
+    expected.update(local)
+    info["timing"] = {"reference": "bars" if by_bar else "span", "matched": len(expected),
+                      "adjustable": len(local) > 2}
+    info["limited"]["microtiming"] = 0
+    timing = {i: (ref, times[i] - ref) for i, ref in expected.items()}
+    curve = control.get("curve") or {}
+    if len(local) <= 2 or (not curve.get("enabled") and control.get("gain", 1) == 1):
+        return times, timing
+
+    targets = {}
+    for i in inside[1:-1]:
+        ref, delta = timing[i]
+        gain = _gain_at(curve, progress(i)) if curve.get("enabled") else control.get("gain", 1)
+        if gain != 1 and abs(delta) > TIME_EPSILON_MS:
+            targets[i] = ref + _clamp(gain, 0, 5) * delta
+
+    # Reserve room before the next fixed strike, including extras and passage
+    # endpoints. A collision may shorten a shift but must never reverse it.
+    upper = {}
+    for i in reversed(targets):
+        following = upper.get(i + 1, times[i + 1])
+        upper[i] = min(max(times[i], targets[i]), following - _strike_gap(i, times, positions))
+    result = times.copy()
+    for i, target in targets.items():
+        lower = result[i - 1] + _strike_gap(i - 1, times, positions)
+        result[i] = _clamp(target, lower, max(lower, upper[i]))
+        if abs(result[i] - target) > TIME_EPSILON_MS:
+            info["limited"]["microtiming"] += 1
+    return result, timing
+
+
+def _strike_gap(i, times, positions):
+    """Allow a written chord to close completely, keep other attacks ordered."""
+    a, b = positions[i:i + 2]
+    if a is not None and b is not None and a[0] == b[0]:
+        return 0
+    return min(1, times[i + 1] - times[i])
+
+
+def _annotate_timing(notes, timing):
+    for i, (reference, baseline) in timing.items():
+        notes[i].update(expected_ms=reference, base_deviation_ms=baseline,
+                        deviation_ms=notes[i]["onset"] - reference)
+
+
+def _edit(events, notes, groups, attacks, controls, threshold, selection, positions=None):
     """Scale deviations on a fresh copy. The recording remains the source of every edit."""
     start, end = 0, len(notes)
     if selection:
@@ -231,22 +309,26 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
     }
     axes = {k: controls.get(k, {}).get("axis") or default for k, default in defaults.items()}
     gains = {k: controls.get(k, {}).get("gain", 1) for k in defaults}
-    curves = {k: control["curve"] for k, control in controls.items() if control.get("curve", {}).get("enabled")}
+    curves = {k: control["curve"] for k, control in controls.items() if (control.get("curve") or {}).get("enabled")}
     active = {k: any(y != 1 for _, y in curves[k]["points"]) if k in curves else gains[k] != 1 for k in defaults}
     limits = {k: 0 for k in defaults}
     info = {"axes": axes, "limited": limits, "selected_notes": len(selected)}
-    if not selected or not any(active.values()):
-        return None, info
+    has_score = bool(positions) and len(positions) == len(notes)
+    if not has_score and (not selected or not any(active.values())):
+        return None, info, {}
 
     # Evaluate against the original clock so retiming never feeds back into the curve.
-    origin = selected[0]["onset"]
-    span = selected[-1]["onset"] - origin
+    origin = selected[0]["onset"] if selected else 0
+    span = selected[-1]["onset"] - origin if selected else 0
+
+    def progress(time):
+        return (time - origin) / span if span > 0 else 0
 
     def scale(key, value, time):
         axis = axes[key]
         if not active[key] or axis is None:
             return value
-        gain = _gain_at(curves[key], (time - origin) / span if span else 0) if key in curves else gains[key]
+        gain = _gain_at(curves[key], progress(time)) if key in curves else gains[key]
         if gain == 1:
             return value
         if key == "pace":
@@ -259,6 +341,9 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
             limits[key] += 1
         return bounded
 
+    if not (active["pace"] or active["density"]):
+        # No chord shifts to interpolate when varying individual strikes only.
+        groups, attacks = [], []
     intervals = []
     for i, attack in enumerate(attacks[:-1]):
         ioi = attack["ioi_ms"]
@@ -295,12 +380,28 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
         fraction = (t - times[i - 1]) / (times[i] - times[i - 1])
         return t + shifts[i - 1] + fraction * (shifts[i] - shifts[i - 1])
 
+    timing = {}
+    micro_onsets = None
+    if has_score:
+        base = [retime(n["onset"]) for n in notes]
+        adjusted, timing = _score_timing(base, positions, start, end, controls.get("microtiming", {}),
+                                         lambda i: progress(notes[i]["onset"]), info)
+        if adjusted != base:
+            micro_onsets = adjusted
+            # Interpolate pedal/controller motion using the same final strike map.
+            times = [n["onset"] for n in notes]
+            shifts = [new - old for new, old in zip(adjusted, times)]
+        elif not selected or not any(active.values()):
+            return None, info, timing
+
     edited = [{**event, "t": retime(event["t"])} for event in events]
     last_off = {}
     for index, note in enumerate(notes):
         key = (note["channel"], note["pitch"])
         inside = start <= index < end
         on = edited[note["_on"]]
+        if micro_onsets is not None:
+            on["t"] = micro_onsets[index]
         if inside:
             velocity = limit("velocity", scale("velocity", note["velocity"], note["onset"]), 1, 127)
             on["data"] = [*on["data"][:2], int(velocity + 0.5)]
@@ -315,18 +416,18 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
         else:
             release = on["t"] + duration
         off["t"] = last_off[key] = limit("articulation", release, earliest, float("inf"))
-    return sorted(edited, key=lambda event: event["t"]), info
+    return sorted(edited, key=lambda event: event["t"]), info, timing
 
 
-def prepare_variations(events_json, selection_json, tail_ms, threshold):
+def prepare_variations(events_json, selection_json, tail_ms, threshold, positions_json="null"):
     """Reuse the original strikes for a grid without computing full timeline frames per cell."""
     events = sorted(json.loads(events_json), key=itemgetter("t"))
     selection = json.loads(selection_json)
+    positions = json.loads(positions_json)
     notes, _ = _reconstruct(events, tail_ms)
     groups = _attack_groups(notes, threshold)
     attacks = _attacks(groups)
     start, end = (selection["firstNote"], selection["endNote"]) if selection else (0, len(notes))
-    complete = _complete_groups(notes, groups, start, end)
 
     def samples(values):
         # Bound thumbnail size for long recordings, retaining the order of the attacks.
@@ -337,16 +438,21 @@ def prepare_variations(events_json, selection_json, tail_ms, threshold):
 
     def render(controls_json, include_midi):
         controls = json.loads(controls_json)
-        edited, info = _edit(events, notes, groups, attacks, controls, threshold, selection)
+        edited, info, timing = _edit(events, notes, groups, attacks, controls, threshold, selection,
+                                    positions if "microtiming" in controls else None)
         current = notes if edited is None else _reconstruct(edited, tail_ms)[0]
         section = current[start:end]
         series = {}
+        if "microtiming" in controls:
+            series["microtiming"] = samples([current[i]["onset"] - ref for i, (ref, _) in timing.items()
+                                             if start <= i < end])
         if "velocity" in controls:
             series["velocity"] = samples([n["velocity"] for n in section])
         if "articulation" in controls:
             series["articulation"] = samples([n["duration"] for n in section])
         if "pace" in controls or "density" in controls:
-            intervals = _attacks(_attack_groups(current, threshold)[complete])[:-1]
+            rendered_groups = _attack_groups(current, threshold)
+            intervals = _attacks(rendered_groups[_complete_groups(current, rendered_groups, start, end)])[:-1]
             if "pace" in controls:
                 series["pace"] = samples([a["ioi_ms"] for a in intervals])
             if "density" in controls:
@@ -387,21 +493,23 @@ def _local(values, t, half_window, key="t"):
 
 
 def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=70,
-                   controls_json=None, selection_json=None, tail_ms=0):
+                   controls_json=None, selection_json=None, tail_ms=0, positions_json=None):
     """Return JSON with reconstructed notes and time-varying expressive features."""
     events = json.loads(events_json) if isinstance(events_json, str) else events_json
     events = sorted(events, key=lambda e: e["t"])
     controls = json.loads(controls_json) if isinstance(controls_json, str) else controls_json
     selection = json.loads(selection_json) if isinstance(selection_json, str) else selection_json
+    positions = json.loads(positions_json) if isinstance(positions_json, str) else positions_json
     notes, pedals = _reconstruct(events, tail_ms)
     groups = _attack_groups(notes, chord_threshold_ms)
     attacks = _attacks(groups)
-    edited, edits = _edit(events, notes, groups, attacks, controls or {}, chord_threshold_ms, selection)
+    edited, edits, timing = _edit(events, notes, groups, attacks, controls or {}, chord_threshold_ms, selection, positions)
     if edited is not None:
         events = edited
         notes, pedals = _reconstruct(events, tail_ms)
         groups = _attack_groups(notes, chord_threshold_ms)
         attacks = _attacks(groups)
+    _annotate_timing(notes, timing)
     for note in notes:
         note.pop("_on")
         note.pop("_off", None)

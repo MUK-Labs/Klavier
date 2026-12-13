@@ -1,4 +1,5 @@
 import { layoutSelection } from "./selection.js";
+import { pitchName, projectScore } from "./alignment.mjs";
 
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -22,9 +23,51 @@ export function resetScale(key) {
 const field = lane => rates ? lane.key + "_rate" : lane.key;
 let playheadX;
 let playbackFrame = null;
+let scoreMap = null;
+let projection = null;
+let playingAt = null;
+let timingScale = 0;
+let timingRms = null;
+
+export function setScoreMap(reference) {
+  if (scoreMap === reference) return;
+  scoreMap = reference;
+  resetScale("microtiming");
+  $("timeline").parentElement.classList.toggle("scored", !!reference);
+  $("scorePosition").textContent = "";
+  drawAll();
+}
+
+function showScorePosition(ms, nearest = false) {
+  if (!projection) return;
+  const { notes } = analysis;
+  let lo = 0, hi = notes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (notes[mid].onset <= (ms ?? 0)) lo = mid + 1;
+    else hi = mid;
+  }
+  let index = Math.max(0, lo - 1);
+  if (nearest && lo < notes.length && notes[lo].onset - ms < ms - notes[index].onset) index = lo;
+  const note = projection.byStrike[index];
+  const delta = notes[index].deviation_ms;
+  const value = ms == null ? timingRms : delta;
+  const readout = $("liveTiming");
+  const label = value == null ? "—" : Math.abs(value) < .05 ? "0.0" :
+    (ms != null && value > 0 ? "+" : "") + value.toFixed(1);
+  const unit = ms == null ? "ms RMS" : "ms";
+  if (readout.textContent !== label) readout.textContent = label;
+  if (readout.nextElementSibling.textContent !== unit) readout.nextElementSibling.textContent = unit;
+  const position = note ? "Bar " + scoreMap.score.bars[note.bar].number + " · beat " + +note.beat.toFixed(3) : "Extra note";
+  const text = position + " · " + pitchName(notes[index].pitch) + " · " + (notes[index].onset / 1000).toFixed(3) + " s";
+  if ($("scorePosition").textContent !== text) $("scorePosition").textContent = text;
+  return notes[index];
+}
 
 // Move a separate line so playback never redraws thousands of MIDI marks per frame.
 export function setPlayhead(ms) {
+  playingAt = ms;
+  if (cursor == null) showScorePosition(ms);
   const head = $("playhead");
   head.hidden = ms == null;
   if (!head.hidden) head.style.transform = `translateX(${playheadX(ms)}px)`;
@@ -51,6 +94,24 @@ function setupCanvas(canvas) {
 
 export function drawAll(result = analysis) {
   analysis = result;
+  projection = scoreMap && analysis ? projectScore(scoreMap.score, scoreMap.pairs, analysis.notes) : null;
+  const timing = !!(projection && analysis.edits?.timing?.matched);
+  $("timeline").parentElement.classList.toggle("timed", timing);
+  timingScale = 0;
+  timingRms = null;
+  if (timing) {
+    let squares = 0, count = 0, peak = 1;
+    for (const note of analysis.notes) {
+      if (note.deviation_ms == null) continue;
+      squares += note.deviation_ms ** 2;
+      count++;
+      peak = Math.max(peak, Math.abs(note.deviation_ms), Math.abs(note.base_deviation_ms));
+    }
+    const unit = 10 ** Math.floor(Math.log10(peak));
+    timingScale = Math.max(ranges.get("microtiming") || 0, Math.ceil(peak / unit * 2) * unit / 2);
+    ranges.set("microtiming", timingScale);
+    timingRms = count ? Math.sqrt(squares / count) : null;
+  }
   if (!analysis) ranges.clear();
   drawTimeline();
   if (!$("wormCard").hidden) drawWorm();
@@ -79,6 +140,91 @@ function dot(ctx, x, y, radius) {
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fill();
+}
+
+function drawAlignedNotes(ctx, x) {
+  const { notes } = analysis;
+  const { byStrike, missing } = projection;
+  let low = 127, high = 0;
+  for (const list of [notes, missing]) {
+    for (const { pitch } of list) {
+      low = Math.min(low, pitch);
+      high = Math.max(high, pitch);
+    }
+  }
+  const y = pitch => 49 - (pitch - (low + high) / 2) * 40 / Math.max(8, high - low);
+  const extra = css("--velocity");
+  ctx.save();
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  ctx.fillStyle = ctx.strokeStyle = css("--accent");
+  for (const [i, note] of notes.entries()) {
+    if (!byStrike[i]) continue;
+    const px = x(note.onset), py = y(note.pitch);
+    ctx.globalAlpha = .45;
+    line(ctx, px, py, x(note.offset), py);
+    ctx.globalAlpha = 1;
+    dot(ctx, px, py, 2.5);
+  }
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = extra;
+  for (const [i, note] of notes.entries()) {
+    if (byStrike[i]) continue;
+    const px = x(note.onset), py = y(note.pitch);
+    line(ctx, px - 3, py - 3, px + 3, py + 3);
+    line(ctx, px - 3, py + 3, px + 3, py - 3);
+  }
+  for (const { t, pitch } of missing) {
+    ctx.beginPath();
+    ctx.arc(x(t), y(pitch), 3.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// One mark per matched strike. Timing is independent of the smoothing window
+// and remains in milliseconds in both views.
+function drawTiming(ctx, x, left, right, top, height, hovered) {
+  const middle = top + (height - 8) / 2;
+  const y = ms => middle - ms / timingScale * (height / 2 - 13);
+  ctx.save();
+  ctx.strokeStyle = "#2b3038";
+  line(ctx, left, top, right, top);
+  ctx.fillStyle = "#a4abb8";
+  ctx.textAlign = "right";
+  for (const v of [timingScale, 0, -timingScale]) {
+    ctx.fillText((v > 0 ? "+" : "") + v, left - 6, y(v), left - 7);
+  }
+  ctx.strokeStyle = "#566478";
+  ctx.setLineDash([4, 4]);
+  line(ctx, left, middle, right, middle);
+  ctx.setLineDash([]);
+  ctx.strokeStyle = ctx.fillStyle = css("--microtiming");
+  const trace = new Path2D();
+  let joined = false;
+  for (const note of analysis.notes) {
+    if (note.deviation_ms == null) { joined = false; continue; }
+    const px = x(note.onset), py = y(note.deviation_ms);
+    if (Math.abs(note.base_deviation_ms - note.deviation_ms) > .001) {
+      ctx.globalAlpha = .35;
+      dot(ctx, px, y(note.base_deviation_ms), 3);
+    }
+    ctx.globalAlpha = .38;
+    line(ctx, px, middle, px, py);
+    ctx.globalAlpha = 1;
+    dot(ctx, px, py, 2.8);
+    if (joined) trace.lineTo(px, py);
+    else trace.moveTo(px, py);
+    joined = true;
+  }
+  ctx.lineWidth = 1.5;
+  ctx.stroke(trace);
+  if (hovered?.deviation_ms != null) {
+    ctx.beginPath();
+    ctx.arc(x(hovered.onset), y(hovered.deviation_ms), 5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // Fill one path per lane so overlapping notes never obscure the curve.
@@ -128,8 +274,8 @@ function drawEvents(ctx, key, x, y, bottom) {
 function drawTimeline() {
   const { ctx, w, h } = setupCanvas($("timeline"));
   const frames = analysis?.frames || [];
-  const left = w < 360 ? 26 : 40, right = w - 12, top = 8, bottom = h - 28;
-  const laneHeight = (bottom - top) / lanes.length;
+  const left = w < 360 ? 26 : 40, right = w - 12, top = projection ? 80 : 8, bottom = h - 28;
+  const laneHeight = (bottom - top) / (lanes.length + Number(!!timingScale));
   const end = Math.max(1000, analysis?.summary.duration_ms || 0);
   layoutSelection(left, right, analysis?.summary.duration_ms || 0, end);
   const x = t => left + t / end * (right - left);
@@ -150,6 +296,24 @@ function drawTimeline() {
     ctx.fillStyle = muted;
     ctx.textAlign = i === ticks ? "right" : i ? "center" : "left";
     ctx.fillText((t / 1000).toFixed(end < 10000 ? 1 : 0) + "s", x(t), h - 14);
+  }
+  let hovered;
+  if (projection) {
+    if (selected) hovered = showScorePosition((cursor - left) / (right - left) * end, true);
+    else showScorePosition(playingAt);
+    ctx.fillStyle = css("--accent");
+    ctx.textAlign = "left";
+    ctx.fillText("Bar", 5, 17);
+    let next = left;
+    for (const bar of projection.bars) {
+      const px = x(bar.t);
+      if (px < next || px > right - 12) continue;
+      ctx.strokeStyle = "#a7f3d04d";
+      line(ctx, px, 11, px, bottom);
+      ctx.fillText(bar.number, px + 5, 17, Math.min(42, right - px));
+      next = px + Math.max(30, Math.min(42, ctx.measureText(bar.number).width) + 15);
+    }
+    drawAlignedNotes(ctx, x);
   }
   lanes.forEach((lane, index) => {
     const key = field(lane), color = css("--" + lane.key);
@@ -213,16 +377,18 @@ function drawTimeline() {
     if (selected?.[key] != null) dot(ctx, x(selected.t), y(selected[key]), 4);
     ctx.restore();
   });
+  if (timingScale) drawTiming(ctx, x, left, right, top + lanes.length * laneHeight, laneHeight, hovered);
   if (selected) {
-    const px = x(selected.t);
+    const px = timingScale ? cursor : x(selected.t);
     ctx.strokeStyle = "#b8c2d298";
-    line(ctx, px, top, px, bottom);
+    line(ctx, px, 8, px, bottom);
     const labelX = Math.max(left, Math.min(right - 58, px - 29));
     ctx.fillStyle = "#343b46";
     ctx.fillRect(labelX, bottom + 3, 58, 21);
     ctx.textAlign = "center";
     ctx.fillStyle = "#fff";
-    ctx.fillText((selected.t / 1000).toFixed(1) + " s", labelX + 29, h - 14);
+    const time = timingScale ? end * (px - left) / (right - left) : selected.t;
+    ctx.fillText((time / 1000).toFixed(timingScale ? 3 : 1) + " s", labelX + 29, h - 14, 54);
   }
 }
 

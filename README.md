@@ -17,8 +17,10 @@ A static, local-first web application for live MIDI visualization aimed at expre
   - sustain pedal
   - chord onset spread (included in exported analysis)
 - Full-width **Expressive timeline** with optional MIDI marks and a **Variability** view
+- Optional MusicXML or MIDI score alignment with bar markers, pitch display and per-note CSV
 - Optional **Performance Worm** (pace × velocity)
-- Four variation controls with editable axes, individual resets and a draggable timeline selection
+- Four score-free variation controls, individual resets and a draggable timeline selection
+- **Timing Δ** lane and **Microtiming** gain from 0× to 5× with an aligned score
 - Optional time curves for each gain, with points, freehand drawing and presets
 - Print-ready **Compare** charts for two performances of the same notes
 - **Variation grid** for hearing synthetic alternatives along one or two measurements
@@ -35,6 +37,42 @@ A static, local-first web application for live MIDI visualization aimed at expre
 3. With **Spacebar**, press Space to start. With **First MIDI message**, the first message from the selected input starts the take and is captured at time zero. This includes pedals, MIDI clock and active sensing if the device sends them.
 4. Press Space or the recording **Stop** button to finish either way. The recording includes the rest between the last event and your stop gesture, so you can set the loop length as you play.
 
+## Align a take with a score
+
+The timeline works without a score. To try the alignment without a piano, choose **Demo performance** and then **Use demo score**.
+
+1. Choose **Import score** beside **Expressive timeline**. Use MusicXML (`.musicxml`, `.xml`, `.mxl`) or a MIDI score (`.mid`, `.midi`). Files are read in this browser.
+2. Record a take or open a saved performance. You can also import the score after recording. Matching runs once the take is complete. A new recording keeps the attached score and matches the new strikes. Reopening a session with its own score restores that reference.
+3. Hover over the timeline or play the take to follow the bar, beat and pitch. The green marks show matched strikes and key lengths. Amber crosses show extra strikes. Hollow circles estimate unplayed notes between matches. The timeline stays in performance seconds.
+4. Open **Review alignment** to inspect the pairs. For an excerpt or a repeated passage, set **From bar** and **To bar** to the written range you played, then press **Align**. **Unmatched only** isolates discrepancies. A wrong pitch can produce both an extra strike and an unplayed note.
+5. **Export alignment CSV** gives one row per pair or unmatched note, with score positions in quarters, original and displayed onsets in milliseconds and the displayed note lengths and velocities. Note and strike numbers start at 1. **Save now** keeps the reference with the session. JSON includes the parsed score, bar range and completed pairs as zero-based score and strike indices.
+6. **Remove score** clears the microtiming edit and leaves the take, selection and other edits intact. Save again to update a previously saved session.
+
+### Reading the results
+
+Attaching a score preserves the recorded timing. Matches follow the same strikes through timing and velocity edits.
+
+- MusicXML supports partwise and timewise layouts, including multiple voices and staves, chords, rests, pickups and ties. Export repeats in performed order. The reader traverses the written bars once and omits grace notes. Use a piano-only score since all parts are combined.
+- Use a quantized standard MIDI score of type 0 or 1 with ticks per quarter note. All tracks contribute notes. Tick positions and time signatures determine bar and beat, with 4/4 as the default. The tempo track does not change score positions. A performance exported as MIDI retains its expressive timing and may give misleading bar positions.
+- Beats count from 1 in units of the time signature denominator. In 6/8 each eighth note advances one beat. Lengths use quarter notes regardless of meter.
+- Matching uses exact pitches in order and allows chord notes to arrive in any order within 180 ms. Repeated material, ornaments and wide rolls can give ambiguous results. Check the pairs before drawing conclusions. A low coverage warning is a prompt for review.
+- File and decompressed XML sizes are limited to 16 MB each. For large pieces narrow the bar range to keep the alignment below 48 million attack-by-strike cells.
+
+### Timing deviations and microtiming
+
+The blue **Timing Δ** lane shows one point per matched strike. A note 12 ms early appears at −12 ms and a note 12 ms late at +12 ms. Hover or play to see the signed value. At rest the readout shows the root mean square (RMS) across all measured strikes. This lane stays in milliseconds in both views and is independent of smoothing.
+
+Under **Shape variation**, choose how **Microtiming** determines the expected onset of each note.
+
+- **Whole span** (default) holds the first and last matched strikes in place and interpolates between them using written quarter-note positions. Rests and unequal subdivisions keep their written proportions. Broad tempo changes contribute to the deviations in this mode.
+- **By bar** also anchors the first matched strike in each new bar between those endpoints. This keeps changes of tempo across bars while you vary the timing within them.
+
+The formula is `expected onset + gain × (played onset − expected onset)`. At **0×** the notes follow the written rhythm, including simultaneous chord tones. At **1×** you hear the take as played. At **5×** a note 12 ms early plays 60 ms early. Faint dots show each strike’s deviation at 1×. **Review alignment** shows the displayed deviation. The alignment CSV and JSON also include the expected onset and the deviation before scaling.
+
+With a selection, the reference fits its first and last matched strikes. The rest of the take keeps its timing. Editing needs at least three matched strikes spanning two distinct score positions. Unmatched strikes stay in place. If notes would cross, the app limits the shifts and reports how many it limited. Note lengths are preserved subject to release order, and pedal messages follow the retimed notes.
+
+If you also change pace or density, those edits set the timing before microtiming is applied. You can use microtiming as either axis of a **Variation grid** and audition those cells in a **Blind test**.
+
 ## Try a variation
 
 Select **Demo performance** or record a take. The four curves summarize a moving window. **MIDI events** adds faint velocity stems, attack intervals, note-length bars and attack densities. Short ticks mark individual note starts. Hover over the chart to read a frame. **Performance Worm** opens the pace and velocity plot alongside the timeline or below it on smaller screens.
@@ -49,27 +87,28 @@ In **Shape variation**, every slider applies `axis + gain × (value − axis)` t
 | Pace | Interval between consecutive attack centers in milliseconds | 64 BPM, or 937.5 ms |
 | Articulation | Time from key press to release | Length of the first note played |
 | Density | Notes in an attack divided by seconds until the next attack | First attack’s rate |
+| Microtiming (aligned score) | Matched note onset in milliseconds | Expected onset from the score and the take’s tempo |
 
 Clear a length or density axis to restore its automatic value. Pace applies first. Density then changes attack spacing, so adjusting it can also change pace. Both preserve chord membership, within-chord timing and note counts. The curves are recalculated from the resulting notes. For example, equal note lengths can still produce different articulation ratios if the spacing changes.
 
-**Show original** temporarily bypasses the edits. **Reset** in one box restores its 1× gain and default axis. **Reset all** restores all four boxes. Both keep any selection. **Save now** keeps the controls and selection with the original recording. Older sessions acquire the new measurements when reopened.
+**Show original** temporarily bypasses the edits. **Reset** in one box restores its 1× gain and default axis. **Reset all** restores every box. Both keep any selection. **Save now** keeps the controls and selection with the original recording. Older sessions acquire the new measurements when reopened.
 
 ### Vary a factor over time
 
-Turn on **Gain curve** in any measurement box. The curve replaces that slider and starts flat at its current value. The other measurements keep their own settings. The horizontal axis runs from the first to the last recorded strike in the take or selected passage. The vertical axis runs from 0× to 2×.
+Turn on **Gain curve** in any measurement box. The curve replaces that slider and starts flat at its current value. The other measurements keep their own settings. The horizontal axis runs from the first to the last recorded strike in the take or selected passage. The vertical axis runs from 0× to 5× for microtiming and from 0× to 2× for the other measurements.
 
-- **Linear**, **Exponential** and **Logarithmic** create ramps. From a flat line, they span 0× to 2×. Otherwise, they connect the existing endpoints. **Reverse** flips the curve in time. **Flat** returns to the slider value.
+- **Linear**, **Exponential** and **Logarithmic** create ramps. From a flat line, they span the slider’s full range. Otherwise, they connect the existing endpoints. **Reverse** flips the curve in time. **Flat** returns to the slider value.
 - In **Points**, click to add a point, drag to move it, or enter a precise time percentage and gain. Arrow keys move the selected point. Hold Shift for larger steps. Delete removes an interior point.
 - In **Draw**, drag across any part of the curve to replace it. Switch back to **Points** to refine the stroke.
 - **Done** closes the editor. Click **Edit curve** to reopen it. Turn **Gain curve** off to use the previous slider value and retain the drawing. **Reset** clears the drawing for that measurement.
 
-Velocity and articulation sample the curve at each original note onset. Pace and density use the midpoint between consecutive attack centers. Timing changes never alter where the curves are sampled. The curves work during playback and are preserved by **Save now** and JSON export.
+Velocity, articulation and microtiming sample the curve at each original note onset. Pace and density use the midpoint between consecutive attack centers. Timing changes never alter where the curves are sampled. The curves work during playback and are preserved by **Save now** and JSON export.
 
 ### Vary a section
 
 After recording, drag across any lane of the timeline in either direction. **Select section** also gives you a starting range in the middle of the take. Drag either edge of the shaded region to adjust it. With a handle focused, use the arrow keys to move it by 10 ms or Shift and an arrow key for 100 ms. Escape cancels a drag.
 
-The four controls now apply to the selected notes. The highlight follows those notes as the passage expands or contracts, including when you switch between **Original** and **Variation**. Later notes and pedal messages move together by the change in passage length. Their spacing stays the same.
+The controls now apply to the selected notes. The highlight follows those notes as the passage expands or contracts, including when you switch between **Original** and **Variation**. Later notes and pedal messages move together by the change in passage length. Their spacing stays the same.
 
 Velocity and articulation apply to notes struck inside the selection, even if they end outside it. The automatic length and density axes use the first selected note and the first interval between fully selected attacks. Pace and density need at least two complete attacks. The smoothed curves can change near either edge because each measurement includes nearby notes.
 
@@ -195,10 +234,7 @@ Canvas visualizations
 - overlay/comparison of two recorded interpretations
 - optional normalization per performer/device
 
-### v0.3
-- MIDI/MusicXML reference score import
-- score-performance alignment
-- score-relative timing deviations
+### Score-aware analysis
 - score-relative articulation
 - phrase and structural annotations attached to score positions
 
@@ -207,6 +243,10 @@ Canvas visualizations
 - `index.html` — interface
 - `styles.css` — visual design
 - `app.js` — MIDI capture, controls, storage and exports
+- `score.py` — MusicXML, compressed MusicXML and standard MIDI score readers
+- `alignment.mjs` — note matching and projection onto the displayed take
+- `score.js` and `score.css` — reference score controls, review table and alignment export
+- `demo.musicxml` — written version of the demo phrase
 - `gain-curves.js` and `gain-curves.css` — time-dependent gain editor
 - `compare.js` and `compare.css` — two-take charts and print layout
 - `variations.mjs` — gain sampling, grid combinations, blind test draws and timeline control values
@@ -222,7 +262,7 @@ Canvas visualizations
 
 ## Tests
 
-Run the analyzer, selection, variation grid, MIDI playback and export tests from the project root. Playback tests use a simulated clock and port.
+Run the score import, alignment, analyzer, selection, variation grid, MIDI playback and export tests from the project root. Playback tests use a simulated clock and port.
 
 ```bash
 python3 -B -m unittest discover -s tests

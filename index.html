@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="./variation-grid.css" />
   <link rel="stylesheet" href="./compare.css" />
   <link rel="stylesheet" href="./gain-curves.css" />
+  <link rel="stylesheet" href="./score.css" />
 </head>
 <body>
   <header class="app-header">
@@ -255,6 +256,14 @@
               <button id="curvesView" aria-pressed="true">Curves</button>
               <button id="variabilityView" aria-pressed="false">Variability</button>
             </div>
+            <input id="scoreFile" type="file" accept=".musicxml,.xml,.mxl,.mid,.midi" hidden />
+            <button id="importScore" title="Import an optional MusicXML or MIDI reference score">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <path d="M6 12V4l8-2v8M6 7l8-2"/><ellipse cx="3.8" cy="12.4" rx="2.2" ry="1.6"/><ellipse cx="11.8" cy="10.4" rx="2.2" ry="1.6"/>
+              </svg>
+              <span>Import score</span>
+            </button>
+            <button id="demoScore" hidden>Use demo score</button>
           </div>
           <div class="view-controls">
             <label class="check"><input id="showEvents" type="checkbox" checked /> MIDI events</label>
@@ -265,14 +274,32 @@
             </label>
           </div>
         </div>
+        <p id="scoreMessage" role="status" hidden></p>
+        <div id="scoreStrip" hidden>
+          <div class="score-identity">
+            <strong id="scoreName"></strong>
+            <span id="scoreInfo"></span>
+          </div>
+          <div class="score-results">
+            <strong id="scoreStatus" role="status"></strong>
+            <span id="scorePosition"></span>
+          </div>
+          <div class="button-row">
+            <button id="reviewScore" aria-controls="scoreReview" aria-expanded="false">Review alignment</button>
+            <button id="removeScore">Remove score</button>
+          </div>
+        </div>
+        <p id="scoreWarning" hidden></p>
         <div class="chart">
+          <div class="score-key">Score<small>Pitch</small></div>
           <div class="readouts">
             <div class="velocity">Velocity<strong id="liveVelocity">—</strong><small>MIDI</small></div>
             <div class="pace">Pace<strong id="livePace">—</strong><small>BPM proxy</small></div>
             <div class="articulation">Articulation<strong id="liveArticulation">—</strong><small>ratio</small></div>
             <div class="density">Density<strong id="liveDensity">—</strong><small>notes/s</small></div>
+            <div class="microtiming" id="timingReadout" title="Root mean square deviation across all matched strikes. Hover or play to see each strike in milliseconds.">Timing Δ<strong id="liveTiming">—</strong><small>ms</small></div>
           </div>
-          <canvas id="timeline" aria-label="Four MIDI measurements over time" aria-describedby="viewNote selectionLabel"></canvas>
+          <canvas id="timeline" aria-label="MIDI measurements over time" aria-describedby="viewNote selectionLabel scoreStatus scorePosition timingKey"></canvas>
           <div id="selection" hidden>
             <span id="selectionStart" class="range-handle" role="slider" tabindex="0" aria-label="Selection start" title="Drag to change the start or use the arrow keys"></span>
             <span id="selectionEnd" class="range-handle" role="slider" tabindex="0" aria-label="Selection end" title="Drag to change the end or use the arrow keys"></span>
@@ -286,6 +313,40 @@
             <button id="selectionAction" disabled>Select section</button>
           </div>
         </div>
+        <p id="timingKey" class="view-note" hidden><strong>Timing deviations</strong> · Above zero is late, below is early.
+          <span id="timingReference"></span> <span id="timingLimit" role="status"></span></p>
+        <section id="scoreReview" aria-label="Score alignment" hidden>
+          <div class="score-tools">
+            <div class="button-row">
+              <label>From bar <select id="scoreFrom"></select></label>
+              <label>To bar <select id="scoreTo"></select></label>
+              <button id="alignScore">Align</button>
+            </div>
+            <div class="button-row">
+              <label class="check"><input type="checkbox" id="scoreIssues" /> Unmatched only</label>
+              <button id="exportAlignment">Export alignment CSV</button>
+            </div>
+          </div>
+          <p class="view-note">Set the bars played in this take to narrow the search. Chords can roll across 180 ms. Matches follow the original strikes through edits.</p>
+          <div id="scoreDetails" hidden>
+            <p class="view-note">The pitch strip shows <span class="matched-key">● matched strikes</span> with their key lengths,
+              <span class="extra-key">× extra strikes</span> and <span class="extra-key">○ unplayed notes</span> estimated between matches.</p>
+            <div class="score-scroll">
+              <table>
+                <thead><tr><th>Bar</th><th>Beat</th><th>Score</th><th>Length (♩)</th><th>Played</th><th>Onset (s)</th><th>Velocity</th><th>Δ ms</th><th>Match</th></tr></thead>
+                <tbody id="scoreRows"></tbody>
+              </table>
+            </div>
+            <div class="score-tools">
+              <p class="view-note">Beats use the written meter unit. Bar lines between matched attacks are estimated.</p>
+              <div class="button-row">
+                <span id="scorePage"></span>
+                <button id="scorePrev" aria-label="Previous notes">←</button>
+                <button id="scoreNext" aria-label="Next notes">→</button>
+              </div>
+            </div>
+          </div>
+        </section>
       </article>
 
       <article id="wormCard" class="card worm-card" hidden>
@@ -371,7 +432,8 @@
       <p><strong>Velocity</strong> averages MIDI key strikes. <strong>Pace</strong> uses the median interval between distinct attacks as a BPM proxy. <strong>Articulation</strong> compares note length with time to the next attack. A ratio below 1 means a gap and above 1 means overlap. <strong>Density</strong> counts note starts per second in the smoothing window.</p>
       <p><strong>Variability</strong> shows the change in each curve per second, measured every 200 ms. The dashed line marks zero. Gaps indicate missing measurements.</p>
       <p>Each edit starts from the recording. The pace axis sets an interval of 60,000 ms divided by BPM. Articulation edits note lengths in milliseconds. Density edits the number of notes in an attack divided by seconds to the next attack. Clear either of the last two axis fields to use the first recorded value again.</p>
-      <p>Drag on the timeline to vary a passage. Adjust either handle with the mouse or arrow keys. The highlight follows the selected notes as their timing changes. Later notes shift together. The automatic axes follow the first selected note and first complete interval. Timing edits need two full attacks.</p>
+      <p>With a score, <strong>Timing Δ</strong> shows how early or late each matched note falls in milliseconds. Hover or play to read a strike. At rest, RMS summarizes the size of the deviations across the take. <strong>Microtiming</strong> scales these deviations from 0× (written rhythm) through 1× (as played) to 5×. Whole span keeps the time between the first and last matched strikes. By bar also holds the first matched strike of each intermediate bar. Extra notes stay in place.</p>
+      <p>Drag on the timeline to vary a passage. Adjust either handle with the mouse or arrow keys. The highlight follows the selected notes as their timing changes. The automatic axes follow the first selected note and first complete interval. Pace and density need two full attacks and shift later notes together. Microtiming needs at least three matched strikes spanning two or more score positions.</p>
       <p>Play defaults to the selection. Choose <strong>Whole take</strong> to hear it in context, or <strong>Loop</strong> to repeat either range. Adjust the variation controls or switch between <strong>Original</strong> and <strong>Variation</strong> as you listen. Space plays, pauses or resumes. Esc stops playback. Exports include the whole take.</p>
       <p><strong>Record</strong> arms the input. Start with Space or the first incoming MIDI message, then press Space to finish. Esc cancels arming.</p>
       <p>Edits respect the MIDI velocity range, keep releases in order and keep attacks separate. Density extensions are limited to 10 seconds per interval, or the existing interval if longer. MIDI and CSV export the current view of the performance. JSON also includes the original events and controls.</p>

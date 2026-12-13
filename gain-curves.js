@@ -49,7 +49,7 @@ export class GainCurves {
       const shape = e.target.value;
       let start = curve.points[0][1], end = curve.points.at(-1)[1];
       if (shape === "flat") start = end = $(this.key + "Gain").valueAsNumber;
-      else if (start === end) [start, end] = [0, 2];
+      else if (start === end) [start, end] = [0, this.maximum];
       curve.points = [[0, start], [1, end]];
       curve.shape = shape === "flat" ? "linear" : shape;
       this.index = 0;
@@ -118,12 +118,15 @@ export class GainCurves {
     $(key + "Gain").parentElement.hidden = on;
     $(key + "EditCurve").hidden = !on;
     if (on) {
-      $(key + "EditCurve").querySelector("path").setAttribute("d", path(curve, t => t * 100, g => 26 - g * 12));
+      const max = Number($(key + "Gain").max);
+      $(key + "EditCurve").querySelector("path").setAttribute("d", path(curve, t => t * 100, g => 26 - g * 24 / max));
     }
   }
 
   open(key) {
     this.key = key;
+    this.maximum = Number($(key + "Gain").max);
+    $("curveGain").max = this.maximum;
     this.index = 0;
     $("gainEditor").hidden = false;
     $("gainEditor").style.setProperty("--lane", "var(--" + key + ")");
@@ -157,7 +160,7 @@ export class GainCurves {
     const points = this.current.points, i = this.index;
     const time = i === 0 || i === points.length - 1 ? points[i][0] :
       clamp(x, points[i - 1][0] + .01, points[i + 1][0] - .01);
-    points[i] = [round(time), round(clamp(y, 0, 2))];
+    points[i] = [round(time), round(clamp(y, 0, this.maximum))];
     this.commit();
   }
 
@@ -171,7 +174,7 @@ export class GainCurves {
     const bounds = $("curvePlot").getBoundingClientRect();
     const x = (event.clientX - bounds.left) * this.width / bounds.width;
     const y = (event.clientY - bounds.top) * 195 / bounds.height;
-    return [round(clamp((x - 37) / (this.width - 61), 0, 1)), round(clamp((166 - y) / 76, 0, 2))];
+    return [round(clamp((x - 37) / (this.width - 61), 0, 1)), round(clamp((166 - y) / 152, 0, 1) * this.maximum)];
   }
 
   begin(event) {
@@ -219,7 +222,7 @@ export class GainCurves {
     if (!this.key) return;
     const plot = $("curvePlot"), curve = this.current;
     const w = this.width = Math.max(300, plot.clientWidth);
-    const x = t => 37 + (w - 61) * t, y = g => 166 - 76 * g;
+    const x = t => 37 + (w - 61) * t, y = g => 166 - 152 * g / this.maximum;
     const { points } = curve;
     const [time, gain] = points[this.index];
     const edge = this.index === 0 || this.index === points.length - 1;
@@ -230,11 +233,12 @@ export class GainCurves {
       points[0][1] === points[1][1] ? "flat" : curve.shape;
     const d = path(curve, x, y);
     plot.setAttribute("viewBox", `0 0 ${w} 195`);
-    plot.innerHTML = [0, .5, 1, 1.5, 2].map(n =>
+    const levels = this.maximum === 5 ? [0, 1, 2, 3, 4, 5] : [0, .5, 1, 1.5, 2];
+    plot.innerHTML = levels.map(n =>
       `<path class="guide ${n === 1 ? "neutral" : ""}" d="M37 ${y(n)}H${x(1)}"/><text x="0" y="${y(n) + 4}">${n}×</text>`).join("") +
       [0, .25, .5, .75, 1].map(n =>
         `<path class="guide" d="M${x(n)} 14V166"/><text x="${x(n)}" y="188" text-anchor="middle">${n * 100}%</text>`).join("") +
-      `<path fill="var(--lane)" fill-opacity=".08" d="${d}L${x(1)} 90H37Z"/><path class="gain-line" d="${d}"/>` +
+      `<path fill="var(--lane)" fill-opacity=".08" d="${d}L${x(1)} ${y(1)}H37Z"/><path class="gain-line" d="${d}"/>` +
       (this.draw ? "" : points.map(([t, g], i) =>
         `<circle data-point="${i}" cx="${x(t)}" cy="${y(g)}" r="${i === this.index ? 6 : 4}"/>`).join(""));
   }

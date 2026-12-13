@@ -1,12 +1,12 @@
 // Work in the same 0.01× increments as the timeline sliders. The unedited
 // take is a separate reference and never consumes a variation slot.
-export function gainSteps(count, min, max) {
+export function gainSteps(count, min, max, limit = 2) {
   const low = Math.round(min * 100), high = Math.round(max * 100);
   if (!Number.isInteger(count) || count < 1 || count > 24) {
     throw new RangeError("Choose 1 to 24 variations per measurement.");
   }
-  if (!(low >= 0 && low < high && high <= 200)) {
-    throw new RangeError("Choose a start below the end, between 0× and 2×.");
+  if (!(low >= 0 && low < high && high <= limit * 100)) {
+    throw new RangeError(`Choose a start below the end, between 0× and ${limit}×.`);
   }
   const below = Math.max(0, Math.min(99, high) - low + 1);
   const above = Math.max(0, high - Math.max(101, low) + 1);
@@ -31,7 +31,7 @@ export function gainSteps(count, min, max) {
 
 export function variationGrid(count, horizontal, vertical = null) {
   if (horizontal.key === vertical?.key) throw new RangeError("Choose two different measurements.");
-  const gains = axis => gainSteps(count, axis.min, axis.max);
+  const gains = axis => gainSteps(count, axis.min, axis.max, axis.key === "microtiming" ? 5 : 2);
   const columns = gains(horizontal);
   const rows = vertical ? gains(vertical).reverse() : [1];
   const cells = rows.flatMap((y, row) => columns.map((x, column) => {
@@ -43,8 +43,8 @@ export function variationGrid(count, horizontal, vertical = null) {
 }
 
 export function variationControls(controls, values) {
-  return Object.fromEntries(Object.entries(controls).map(([key, { axis, curve }]) =>
-    [key, { axis, gain: values[key] ?? 1, ...(curve ? { curve: { ...curve, enabled: false } } : {}) }]));
+  return Object.fromEntries(Object.entries(controls).map(([key, { curve, ...control }]) =>
+    [key, { ...control, gain: values[key] ?? 1, ...(curve ? { curve: { ...curve, enabled: false } } : {}) }]));
 }
 
 function sampleLetter(index) {

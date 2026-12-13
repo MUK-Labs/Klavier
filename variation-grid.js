@@ -3,7 +3,7 @@ import { BlindTest } from "./blind-test.js";
 
 const $ = id => document.getElementById(id);
 const gain = n => Number(n.toFixed(2)) + "×";
-const units = { velocity: "Velocity", pace: "Attack intervals", articulation: "Note lengths", density: "Notes per second at each attack" };
+const units = { velocity: "Velocity", pace: "Attack intervals", articulation: "Note lengths", density: "Notes per second at each attack", microtiming: "Deviation from score timing (ms)" };
 
 function axisFields(id, label, lanes) {
   const box = document.createElement("div");
@@ -30,8 +30,8 @@ function axisFields(id, label, lanes) {
   const select = $(name);
   const [min, max, lower, upper] = box.querySelectorAll("input");
   function paint() {
-    box.style.setProperty("--from", lower.value * 50 + "%");
-    box.style.setProperty("--to", upper.value * 50 + "%");
+    box.style.setProperty("--from", lower.value / lower.max * 100 + "%");
+    box.style.setProperty("--to", upper.value / upper.max * 100 + "%");
   }
   for (const [field, slider] of [[min, lower], [max, upper]]) {
     field.oninput = () => { slider.value = field.value; paint(); };
@@ -45,8 +45,14 @@ function axisFields(id, label, lanes) {
   return {
     select,
     refresh(other) {
+      const limit = select.value === "microtiming" ? 5 : 2;
+      if (+upper.max !== limit) {
+        for (const field of [min, max, lower, upper]) field.max = limit;
+        min.value = lower.value = 0;
+        max.value = upper.value = limit;
+      }
       paint();
-      for (const option of select.options) option.disabled = option.value === other.value;
+      for (const option of select.options) option.disabled = option.hidden || option.value === other.value;
       box.style.setProperty("--lane", select.value ? `var(--${select.value})` : "var(--muted)");
       box.querySelector(".grid-range").hidden = !select.value;
       for (const field of [min, max, lower, upper]) field.disabled = !select.value;
@@ -65,11 +71,11 @@ function tracks(values) {
   return side(left) + " minmax(0, 1fr) " + side(right);
 }
 
-function sparkline(values, peak) {
+function sparkline(values, peak, signed) {
   if (!values.length) return "";
   const points = values.length === 1 ? [values[0], values[0]] : values;
   return points.map((value, i) => (i ? "L" : "M") + (100 * i / (points.length - 1)).toFixed(2) +
-    " " + (23 - 21 * value / peak).toFixed(2)).join("");
+    " " + (signed ? 12.5 - 10.5 * value / peak : 23 - 21 * value / peak).toFixed(2)).join("");
 }
 
 export class VariationGrid {
@@ -136,6 +142,14 @@ export class VariationGrid {
   open(events, settings, title, noteCount) {
     this.events = events;
     this.settings = settings;
+    for (const { select } of [this.x, this.y]) {
+      const option = select.querySelector('[value="microtiming"]');
+      option.hidden = !settings.positions;
+      if (option.hidden && option.selected) {
+        select.value = select === this.y ? "" : (this.y.select.value === "velocity" ? "pace" : "velocity");
+      }
+    }
+    this.refreshAxes();
     this.setView(true);
     $("gridTake").textContent = title + " · " + noteCount + (settings.selection ? " selected" : "") +
       (noteCount === 1 ? " note" : " notes");
@@ -150,7 +164,9 @@ export class VariationGrid {
     this.cells = this.selected = this.events = this.settings = this.busy = null;
     $("gridMatrix").replaceChildren();
     // Discard incomplete field edits so reopening always has a usable grid.
-    for (const [field, value] of this.lastInputs) field.value = value;
+    for (const [field, value] of this.lastInputs) if (field.tagName === "SELECT") field.value = value;
+    this.refreshAxes();
+    for (const [field, value] of this.lastInputs) if (field.tagName === "INPUT") field.value = value;
     this.refreshAxes();
     this.setView(false);
   }
@@ -177,7 +193,7 @@ export class VariationGrid {
     this.busy = null;
     this.remaining = this.cells.length;
     this.cacheAll = this.cells.length * this.events.length <= 60000;
-    this.peaks = { velocity: 127, pace: 1, density: 1, articulation: 1 };
+    this.peaks = { velocity: 127, pace: 1, density: 1, articulation: 1, microtiming: 1 };
     this.build(layout);
     this.pick(this.selected, false);
   }
@@ -275,7 +291,7 @@ export class VariationGrid {
     if (newPreview) this.remaining--;
     cell.series = result.series;
     cell.limited = result.limited;
-    for (const key of this.keys) this.peaks[key] = Math.max(this.peaks[key], ...cell.series[key]);
+    for (const key of this.keys) this.peaks[key] = Math.max(this.peaks[key], ...cell.series[key].map(Math.abs));
     if (result.summary && (this.cacheAll || cell === this.selected)) cell.analysis = result;
     this.plot(cell);
     if (!this.remaining && newPreview) {
@@ -289,7 +305,7 @@ export class VariationGrid {
   plot(cell) {
     cell.button.querySelectorAll("path").forEach((path, i) => {
       const key = this.keys[i];
-      path.setAttribute("d", sparkline(cell.series[key], this.peaks[key]));
+      path.setAttribute("d", sparkline(cell.series[key], this.peaks[key], key === "microtiming"));
     });
     cell.button.classList.add("ready");
   }

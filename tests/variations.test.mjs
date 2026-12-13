@@ -13,6 +13,19 @@ test("four alternatives span the full slider with an additional original in the 
   assert.equal(cells[2].original, true);
 });
 
+test("microtiming spans 0–5× on either axis and cells retain the score clock", () => {
+  const timing = { key: "microtiming", min: 0, max: 5 };
+  assert.deepEqual(variationGrid(4, timing).columns, [0, .5, 1, 3, 5]);
+  assert.deepEqual(variationGrid(4, velocity, timing).rows, [5, 3, 1, .5, 0]);
+  assert.throws(() => variationGrid(4, { ...timing, max: 5.01 }), RangeError);
+  assert.throws(() => variationGrid(4, { ...velocity, max: 5 }), RangeError);
+  const curve = { enabled: true, points: [[0, 0], [1, 5]] };
+  const controls = { microtiming: { reference: "bars", gain: 0, curve } };
+  assert.deepEqual(variationControls(controls, { microtiming: 5 }).microtiming,
+    { reference: "bars", gain: 5, curve: { ...curve, enabled: false } });
+  assert.equal(curve.enabled, true);
+});
+
 test("two dimensions form the Cartesian product, increasing right and up", () => {
   const { rows, cells } = variationGrid(4, velocity, pace);
   assert.deepEqual(rows, [1.8, 1.4, 1, 0.7, 0.4]);
