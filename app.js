@@ -117,14 +117,12 @@ function restoreControls(saved = {}) {
 
 function chooseSource(original) {
   if ($("bypass").disabled) return;
-  player.stop("Source changed. Press Play to start again.");
   $("bypass").checked = original;
   updateControls();
   scheduleAnalysis();
 }
 
 function controlsChanged() {
-  player.stop("Variation changed. Press Play to start again.");
   $("bypass").checked = false;
   updateControls();
   scheduleAnalysis();
@@ -186,7 +184,11 @@ worker.onmessage = (e) => {
   } else if (e.data.type === "analysis") {
     state.analysisBusy = false;
     state.analysis = e.data.result;
+    // Only a still-active transport can accept the worker's new version.
+    // Stop, changing takes and disconnecting must never start it again.
+    if (player.active) player.revise(...playbackArgs());
     drawAll(state.analysis);
+    if (player.active) setPlayhead(player.positionMs);
     updateControls();
     updateClock();
     setSessionActions(!state.analysisQueued && !scheduleTimer);
@@ -228,6 +230,10 @@ function currentEvents() {
   return state.analysis?.edited_events ?? state.events;
 }
 
+function playbackArgs() {
+  return [currentEvents(), state.selectionOnly ? currentRange() : null, state.analysis.summary.duration_ms];
+}
+
 function updateTransport(message) {
   const playable = state.sessionReady && !state.recording && !state.armed &&
     (state.selectionOnly ? state.selection.endNote > state.selection.firstNote : currentEvents().some(isChannelMessage));
@@ -239,6 +245,7 @@ function updateTransport(message) {
   $("playButton").textContent = player.paused ? "▶ Resume" : player.playing ? "Ⅱ Pause" : "▶ Play";
   $("stopButton").disabled = !player.active;
   $("outputStatus").classList.toggle("playing", player.playing);
+  if (!message && player.playing) message = state.analysis.edited_events ? "Playing variation" : "Playing original";
   if (!message && state.output && !player.active) message = outputHint();
   if (message && $("outputStatus").textContent !== message) $("outputStatus").textContent = message;
   updateRecordAvailability();
@@ -256,11 +263,14 @@ function togglePlayback() {
     }
     return;
   }
-  const take = state.analysis?.edited_events ? "variation" : "original";
+  startPlayback();
+}
+
+function startPlayback() {
   if (player.paused) player.resume();
-  else player.play(state.output, currentEvents(), state.selectionOnly ? currentRange() : null, state.analysis.summary.duration_ms);
+  else player.play(state.output, ...playbackArgs());
   if (player.playing) {
-    updateTransport(`Playing ${take}`);
+    updateTransport();
     tickClock();
   }
 }
@@ -271,7 +281,8 @@ function changeScope(selectionOnly) {
   player.stop();
   state.selectionOnly = selectionOnly;
   updateTransport();
-  if (restart) togglePlayback();
+  // The last analyzed take is still playable while an edit is calculating.
+  if (restart && (!selectionOnly || state.selection.endNote > state.selection.firstNote)) startPlayback();
 }
 
 function getSavedMidiPreference() {

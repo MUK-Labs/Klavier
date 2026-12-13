@@ -204,3 +204,122 @@ test("pausing while the port opens keeps playback silent until resume", async ()
   advance(1000);
   assert.deepEqual(sent.map(e => e.data), phrase.slice(1).map(e => e.data));
 });
+
+function variation(interval, velocity, length = 200) {
+  return [
+    { t: 0, data: [144, 60, velocity] },
+    { t: 0, data: [176, 64, 127] },
+    { t: length, data: [128, 60, 0] },
+    { t: interval, data: [144, 62, velocity] },
+    { t: interval, data: [144, 65, velocity] },
+    { t: interval + 100, data: [128, 62, 0] },
+    { t: interval + 100, data: [128, 65, 0] },
+    { t: interval + 150, data: [176, 64, 0] },
+  ].sort((a, b) => a.t - b.t);
+}
+
+test("live gain updates keep the sounding note and pedal, then play the latest chord once", async () => {
+  const { player, port, advance, sent, messages } = setup();
+  await player.play(port, variation(400, 40));
+  advance(120);
+  for (const v of [60, 90, 75]) player.revise(variation(400, v));
+  assert.equal(player.positionMs, 100);
+  assert.equal(sent.length, 2);
+  advance(500);
+  const expected = variation(400, 75);
+  expected[0].data[2] = 40;
+  assert.deepEqual(sent, expected.map(e => ({ ...e, t: 1020 + e.t })));
+  assert.deepEqual(messages, ["Playback complete."]);
+});
+
+test("pace changes track the interval fraction, including through contraction and loop wraps", async () => {
+  const { player, port, advance, sent } = setup();
+  player.loop = true;
+  await player.play(port, variation(400, 40), { startMs: 0, endMs: 500 });
+  advance(320);
+  player.revise(variation(800, 70), { startMs: 0, endMs: 900 });
+  assert.equal(player.positionMs, 600);
+  advance(40);
+  player.revise(variation(200, 80), { startMs: 0, endMs: 300 });
+  assert.equal(player.positionMs, 160);
+  advance(500);
+  assert.deepEqual(sent.filter(e => e.data[0] === 144).map(e => [e.t, e.data[1], e.data[2]]), [
+    [1020, 60, 40], [1400, 62, 80], [1400, 65, 80], [1500, 60, 80],
+    [1700, 62, 80], [1700, 65, 80], [1800, 60, 80],
+  ]);
+  player.stop();
+});
+
+test("shortening a held note releases it once, extending it again waits for the next loop", async () => {
+  const { player, port, advance, sent } = setup();
+  player.loop = true;
+  await player.play(port, variation(400, 45));
+  advance(120);
+  player.revise(variation(400, 80, 50));
+  assert.deepEqual(sent.at(-1), { t: 1120, data: [128, 60, 0] });
+  player.revise(variation(400, 80, 250));
+  advance(800);
+  assert.deepEqual(sent.filter(e => e.data[1] === 60).map(e => [e.t, e.data[0]]), [
+    [1020, 144], [1120, 128], [1570, 144], [1820, 128],
+  ]);
+  player.stop();
+});
+
+test("a chord already queued at edit time is neither cancelled nor replayed", async () => {
+  const { player, port, advance, sent } = setup();
+  await player.play(port, variation(400, 40));
+  advance(411);
+  assert.equal(sent.at(-1).t, 1420);
+  player.revise(variation(250, 90));
+  advance(500);
+  assert.deepEqual(sent.filter(e => e.data[0] === 144).map(e => e.data[1]), [60, 62, 65]);
+  assert.deepEqual(sent.slice(-3).map(e => e.t), [1520, 1520, 1570]);
+});
+
+test("edits respect a manual pause, selection offset and a subsequent explicit stop", async () => {
+  const { player, port, advance, sent } = setup();
+  const shifted = (gap, offset) => variation(gap, 60).map(e => ({ ...e, t: e.t + offset }));
+  await player.play(port, shifted(400, 1000), { startMs: 1000, endMs: 1550 });
+  advance(120);
+  player.pause();
+  const pausedCount = sent.length;
+  player.revise(shifted(600, 1500), { startMs: 1500, endMs: 2250 });
+  advance(500);
+  assert.equal(player.positionMs, 1650);
+  assert.equal(player.paused, true);
+  assert.equal(sent.length, pausedCount);
+  player.resume();
+  advance(500);
+  assert.deepEqual(sent.at(-1), { t: 2090, data: [144, 65, 60] });
+  player.stop();
+  const stoppedCount = sent.length;
+  player.revise(variation(350, 50));
+  advance(1000);
+  assert.equal(sent.length, stoppedCount);
+  assert.equal(player.active, false);
+});
+
+test("immediate Stop after a live edit preserves a pedal release already queued on the port", async () => {
+  const { player, port, advance, sent } = setup();
+  let cleared = false;
+  port.clear = () => { cleared = true; };
+  await player.play(port, variation(400, 40));
+  advance(561);
+  assert.deepEqual(sent.at(-1), { t: 1570, data: [176, 64, 0] });
+  player.revise(variation(500, 60));
+  player.stop();
+  assert.equal(cleared, false);
+  assert.deepEqual(sent.at(-1), { t: 1570, data: [176, 123, 0] });
+});
+
+test("an edit while the MIDI port opens updates the first pass without opening twice", async () => {
+  const { player, port, advance, sent } = setup();
+  let open;
+  port.open = () => new Promise(resolve => { open = resolve; });
+  const pending = player.play(port, variation(400, 50));
+  player.revise(variation(300, 75));
+  open();
+  await pending;
+  advance(600);
+  assert.deepEqual(sent, variation(300, 75).map(e => ({ ...e, t: 1020 + e.t })));
+});

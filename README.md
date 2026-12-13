@@ -69,7 +69,10 @@ Moving the handles reapplies the current settings to the new selection from the 
 3. Record a take, reopen a session or choose **Demo performance**. Move a variation slider away from 1× to enable **Variation**.
 4. Choose **Original** or **Variation**. The source buttons and **Show original** stay in sync. Selecting a passage defaults playback to **Selection**. Switching between **Selection** and **Whole take** during playback starts the new range from its beginning.
 5. Press **Play** or Space to start, pause or resume. Toggle **Loop** to repeat the chosen range. Turning it off lets the current pass finish.
-6. Press **Stop** or **Esc** to end playback. Switching versions or outputs, changing an edit or loading another take stops playback.
+6. Adjust any **Shape variation** slider or axis as you listen. Playback continues while the app calculates the edit. The playhead keeps its place between the same two strikes, even when the passage changes length. You can also reset controls or switch between **Original** and **Variation** while playing.
+7. Press **Stop** or **Esc** to end playback. Changing the selection boundaries, switching outputs or loading another take also stops playback.
+
+Edits affect upcoming strikes. A shorter note length can release a held key immediately. Lengthening a note that has already ended leaves it silent until the next pass. Paused playback stays paused while you edit.
 
 Selection playback restores the pedal state at the left edge and plays only notes struck in the range. At the right edge, held notes and pedals are released before the next pass. Pausing also releases them. Resuming restores pedal positions and replays keys that were held, so you may hear a fresh attack.
 
