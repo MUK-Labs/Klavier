@@ -3,6 +3,9 @@ import { isChannelMessage, midiFile } from "./midi.mjs";
 import { MidiPlayer } from "./playback.mjs";
 import { setupSelection, showSelection } from "./selection.js";
 import { anchorPassage, passageRange } from "./passage.mjs";
+import { VariationGrid } from "./variation-grid.js";
+import { Comparison } from "./compare.js";
+import { GainCurves } from "./gain-curves.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,6 +24,7 @@ const state = {
   events: [],
   selection: null,
   selectionOnly: false,
+  pendingCell: false,
   analysis: null,
   workerReady: false,
   analysisBusy: false,
@@ -40,6 +44,7 @@ const player = new MidiPlayer(message => {
   updateTransport(message);
 });
 
+const envelopes = new GainCurves(controlsChanged);
 const settings = {
   get windowMs() { return Number($("windowRange").value); },
   stepMs: 200,
@@ -50,6 +55,7 @@ const settings = {
       return [key, {
         axis: axis.validity.valid && axis.value ? axis.valueAsNumber : null,
         gain: $(key + "Gain").valueAsNumber,
+        ...(envelopes.curves[key] ? { curve: envelopes.curves[key] } : {}),
       }];
     }));
   },
@@ -77,13 +83,21 @@ function createControls() {
         <button class="reset-lane" id="${key}Reset" aria-label="Reset ${label.toLowerCase()} to default"
           title="Reset ${label.toLowerCase()} gain and axis"><span aria-hidden="true">↺</span> Reset</button>
       </div>
-      <input id="${key}Gain" type="range" min="0" max="2" step="0.01" value="1" />
-      <div class="range-ticks" aria-hidden="true"><span>0×</span><span>1×</span><span>2×</span></div>
+      <div>
+        <input id="${key}Gain" type="range" min="0" max="2" step="0.01" value="1" />
+        <div class="range-ticks" aria-hidden="true"><span>0×</span><span>1×</span><span>2×</span></div>
+      </div>
+      <button class="edit-curve" id="${key}EditCurve" aria-label="Edit ${label.toLowerCase()} curve" hidden>
+        <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path class="gain-line"/></svg>
+        Edit curve
+      </button>
       <label class="axis-label"><span>${axis.label}</span>
         <input id="${key}Axis" aria-label="${label} ${axis.label}" type="number"
           min="${axis.min}" max="${axis.max}" step="${key === "velocity" ? 1 : "any"}" />
-      </label>`;
+      </label>
+      <label class="check curve-toggle"><input type="checkbox" id="${key}Curve" aria-label="${label} gain curve"/> Gain curve</label>`;
     $("controls").appendChild(card);
+    envelopes.add(key, label);
     $(key + "Reset").onclick = () => {
       restoreControl(key);
       controlsChanged();
@@ -105,6 +119,7 @@ function createControls() {
 
 function restoreControl(key, saved = {}) {
   resetScale(key);
+  envelopes.restore(key, saved.curve);
   $(key + "Gain").value = saved.gain ?? 1;
   $(key + "Axis").value = saved.axis ?? axes[key].initial ?? "";
 }
@@ -130,14 +145,18 @@ function controlsChanged() {
 
 function updateControls() {
   const controls = settings.controls;
-  $("bypass").disabled = !Object.values(controls).some(c => c.gain !== 1);
+  $("bypass").disabled = !Object.values(controls).some(c =>
+    c.curve?.enabled ? c.curve.points.some(point => point[1] !== 1) : c.gain !== 1);
+  $("curveSpan").textContent = "Time runs from the first to the last recorded strike " +
+    (state.selection ? "in the selection." : "in the take.") + " Intervals use their midpoint.";
   const original = $("bypass").disabled || settings.bypass;
   $("originalSource").setAttribute("aria-pressed", String(original));
   $("variationSource").setAttribute("aria-pressed", String(!original));
   $("variationSource").disabled = $("bypass").disabled;
   for (const { key } of lanes) {
-    const text = controls[key].gain.toFixed(2) + "×";
-    $(key + "Reset").disabled = controls[key].gain === 1 &&
+    envelopes.update(key);
+    const text = controls[key].curve?.enabled ? "Curve" : controls[key].gain.toFixed(2) + "×";
+    $(key + "Reset").disabled = !controls[key].curve && controls[key].gain === 1 &&
       $(key + "Axis").value === String(axes[key].initial ?? "");
     $(key + "Value").value = text;
     $(key + "Gain").setAttribute("aria-valuetext", text);
@@ -173,7 +192,75 @@ function changeSelection(range, newPassage = false) {
 }
 
 const worker = new Worker("./pyworker.mjs", { type: "module" });
+const comparison = new Comparison(worker, getSessions, () => [
+  { id: "example-a", name: "Example · Take A", events: demoEvents(), demo: true },
+  { id: "example-b", name: "Example · Take B", events: demoEvents(true), demo: true },
+]);
+const grid = new VariationGrid(lanes, worker, {
+  pick(play) {
+    stopPlayback();
+    state.pendingCell = play && Boolean(state.output);
+    cellReady();
+  },
+  toggleActive() {
+    if (!player.active && !state.pendingCell) return false;
+    if (state.pendingCell) stopPlayback();
+    else togglePlayback();
+    return true;
+  },
+  ready: cellReady,
+  stop: stopPlayback,
+  apply(controls) {
+    showTimeline();
+    restoreControls({ controls });
+    controlsChanged();
+  },
+});
+
+function cellReady() {
+  updateClock();
+  if (state.pendingCell && grid.analysis) {
+    state.pendingCell = false;
+    if (state.output) startPlayback();
+  } else updateTransport();
+}
+
+function showTimeline() {
+  if (comparison.active) {
+    comparison.close();
+    drawAll(state.analysis);
+    updateTransport();
+    return;
+  }
+  if (!grid.active) return;
+  stopPlayback();
+  grid.close();
+  drawAll(state.analysis);
+  updateClock();
+  updateTransport();
+}
+
+$("timelineTab").onclick = showTimeline;
+$("compareTab").onclick = () => {
+  if (comparison.active) return;
+  if (grid.active) showTimeline();
+  stopPlayback();
+  comparison.open(state.sessionReady ? {
+    id: state.currentSessionId, name: $("sessionTitle").value + " · Timeline",
+    events: state.events, tailMs: state.tailMs, edited: state.analysis.edited_events,
+  } : null);
+};
+$("gridTab").onclick = () => {
+  if (comparison.active) showTimeline();
+  if (grid.blind.active) return grid.backToGrid();
+  if (grid.active) return;
+  stopPlayback();
+  grid.open(state.events, { ...settings }, $("sessionTitle").value, state.analysis.edits.selected_notes);
+};
+
 worker.onmessage = (e) => {
+  if (e.data.type === "compare") return comparison.receive(e.data);
+  if (e.data.type === "grid") return grid.receive(e.data);
   if (e.data.id != null && e.data.id !== state.requestId) return;
   if (e.data.type === "ready") {
     state.workerReady = true;
@@ -211,6 +298,7 @@ worker.onerror = (error) => {
 };
 
 function updateRecordAvailability() {
+  $("compareTab").disabled = state.recording || state.armed;
   const record = $("recordButton");
   record.disabled = !state.recording && !state.armed && (player.active || !(state.workerReady && state.input));
   record.textContent = state.recording ? "■ Stop" : state.armed ? "● Disarm" : "● Record";
@@ -230,25 +318,52 @@ function currentEvents() {
   return state.analysis?.edited_events ?? state.events;
 }
 
+function playbackAnalysis() {
+  return grid.active ? grid.analysis : state.analysis;
+}
+
+function playbackRange() {
+  return state.selectionOnly ? passageRange(state.selection, playbackAnalysis()) : null;
+}
+
 function playbackArgs() {
-  return [currentEvents(), state.selectionOnly ? currentRange() : null, state.analysis.summary.duration_ms];
+  const analysis = playbackAnalysis();
+  return [analysis.edited_events ?? state.events, playbackRange(), analysis.summary.duration_ms];
 }
 
 function updateTransport(message) {
-  const playable = state.sessionReady && !state.recording && !state.armed &&
-    (state.selectionOnly ? state.selection.endNote > state.selection.firstNote : currentEvents().some(isChannelMessage));
+  const analysis = playbackAnalysis();
+  const playable = analysis && state.sessionReady && !state.recording && !state.armed &&
+    (state.selectionOnly ? state.selection.endNote > state.selection.firstNote : (analysis.edited_events ?? state.events).some(isChannelMessage));
+  $("gridTab").disabled = !state.sessionReady || !state.analysis?.edits?.selected_notes || state.recording || state.armed;
+  $("gridTab").title = $("gridTab").disabled ? "Load a performance with notes to generate variations" : "Generate synthetic variations";
   $("wholeScope").setAttribute("aria-pressed", String(!state.selectionOnly));
   $("selectionScope").setAttribute("aria-pressed", String(state.selectionOnly));
   $("selectionScope").disabled = !state.selection;
   $("loopButton").setAttribute("aria-pressed", String(player.loop));
   $("playButton").disabled = !state.output || (!playable && !player.active);
   $("playButton").textContent = player.paused ? "▶ Resume" : player.playing ? "Ⅱ Pause" : "▶ Play";
-  $("stopButton").disabled = !player.active;
+  $("stopButton").disabled = !player.active && !state.pendingCell;
   $("outputStatus").classList.toggle("playing", player.playing);
-  if (!message && player.playing) message = state.analysis.edited_events ? "Playing variation" : "Playing original";
+  if (!message && player.playing) {
+    message = grid.blind.active ? "Playing sample " + grid.blind.current.letter :
+      analysis.edited_events ? "Playing variation" : "Playing original";
+  }
   if (!message && state.output && !player.active) message = outputHint();
   if (message && $("outputStatus").textContent !== message) $("outputStatus").textContent = message;
+  if (grid.active) grid.transport(player, state.output, state.pendingCell);
   updateRecordAvailability();
+}
+
+function stopPlayback(message) {
+  state.pendingCell = false;
+  if (player.active) player.stop(message);
+  else if (grid.active) updateTransport(message);
+}
+
+function drawPosition() {
+  if (grid.active) grid.progress(player.positionMs, playbackRange());
+  else setPlayhead(player.positionMs);
 }
 
 function togglePlayback() {
@@ -257,7 +372,7 @@ function togglePlayback() {
     player.pause();
     if (player.paused) {
       cancelAnimationFrame(state.animationFrame);
-      setPlayhead(player.positionMs);
+      drawPosition();
       updateClock();
       updateTransport("Paused · Space to resume");
     }
@@ -379,7 +494,7 @@ function refreshMidiOutputs() {
   select.value = state.output?.id || "";
   if (previous && state.output !== previous) {
     const message = "MIDI output disconnected.";
-    if (player.active) player.stop(message);
+    if (player.active || state.pendingCell) stopPlayback(message);
     else updateTransport(message);
   } else if (!player.active) {
     updateTransport(outputHint());
@@ -391,13 +506,13 @@ function outputHint() {
   if (state.armed) return "Recording armed";
   if (state.recording) return "Stop recording to play this take.";
   if (!state.events.length) return "Load or record a performance.";
-  if (!state.sessionReady) return "Preparing playback…";
+  if (!state.sessionReady || !playbackAnalysis()) return "Preparing playback…";
   if (state.selectionOnly && state.selection.firstNote === state.selection.endNote) return "No notes in this selection.";
   return currentEvents().some(isChannelMessage) ? "Ready for playback" : "No MIDI channel messages in this take.";
 }
 
 function chooseOutput(id) {
-  player.stop();
+  stopPlayback();
   state.output = state.midiAccess.outputs.get(id) || null;
   try { localStorage.setItem(OUTPUT_PREF_KEY, id); } catch { /* selection still works */ }
   updateTransport(outputHint());
@@ -469,13 +584,17 @@ function toggleRecording() {
 
 function tickClock() {
   updateClock();
-  if (player.playing) setPlayhead(player.positionMs);
+  if (player.playing) drawPosition();
   if (state.recording || player.playing) state.animationFrame = requestAnimationFrame(tickClock);
 }
 
 function updateClock() {
+  if (grid.blind.active) {
+    if ($("clock").textContent) $("clock").textContent = "";
+    return;
+  }
   const ms = player.active ? player.positionMs :
-    state.recording ? performance.now() - state.startPerf : (state.analysis?.summary?.duration_ms || 0);
+    state.recording ? performance.now() - state.startPerf : (playbackAnalysis()?.summary?.duration_ms || 0);
   const total = Math.round(ms / 100) / 10;
   const mins = Math.floor(total / 60);
   const secs = total % 60;
@@ -508,6 +627,7 @@ function requestAnalysis() {
 }
 
 function clearSession(keepControls = false) {
+  if (grid.active) showTimeline();
   player.stop();
   if (state.armed) setArmed(false);
   if (state.recording) stopRecording();
@@ -535,23 +655,28 @@ function clearSession(keepControls = false) {
   drawAll(null);
 }
 
-function makeDemo() {
-  clearSession(true);
+function demoEvents(alternate = false) {
   const events = [];
   let t = 0;
   const phrase = [60, 62, 64, 65, 67, 69, 67, 65, 64, 62, 60];
   phrase.forEach((pitch, i) => {
     const arch = 1 - Math.abs((i - (phrase.length - 1) / 2) / ((phrase.length - 1) / 2));
-    const velocity = Math.round(50 + 55 * arch);
-    const io = 520 + 180 * Math.pow(Math.abs(i - 5) / 5, 1.8);
-    const duration = io * (0.78 + 0.28 * arch);
+    const velocity = alternate ? [56, 68, 78, 71, 84, 89, 98, 91, 73, 57, 44][i] : Math.round(50 + 55 * arch);
+    const io = alternate ? [610, 570, 620, 560, 450, 490, 530, 585, 680, 860, 710][i] :
+      520 + 180 * Math.pow(Math.abs(i - 5) / 5, 1.8);
+    const duration = io * (alternate ? 0.92 - 0.22 * Math.sin(i) : 0.78 + 0.28 * arch);
     events.push({ t, data: [0x90, pitch, velocity] });
     events.push({ t: t + duration, data: [0x80, pitch, 0] });
     if (i === 2) events.push({ t: t + 40, data: [0xB0, 64, 127] });
     if (i === 8) events.push({ t: t + 50, data: [0xB0, 64, 0] });
     t += io;
   });
-  state.events = events.sort((a, b) => a.t - b.t);
+  return events.sort((a, b) => a.t - b.t);
+}
+
+function makeDemo() {
+  clearSession(true);
+  state.events = demoEvents();
   $("sessionTitle").value = "Demo phrase";
   requestAnalysis();
 }
@@ -712,9 +837,9 @@ $("wholeScope").onclick = () => changeScope(false);
 $("selectionScope").onclick = () => changeScope(true);
 $("loopButton").onclick = () => { player.loop = !player.loop; updateTransport(); };
 $("playButton").onclick = togglePlayback;
-$("stopButton").onclick = () => player.stop();
+$("stopButton").onclick = () => stopPlayback();
 window.addEventListener("pagehide", () => {
-  player.stop();
+  stopPlayback();
   if (state.armed) setArmed(false);
 });
 $("recordButton").onclick = toggleRecording;
@@ -735,8 +860,10 @@ document.addEventListener("click", event => {
   if (event.detail && event.target.matches('input[type="checkbox"]')) event.target.blur();
 });
 document.addEventListener("keydown", (event) => {
+  if ($("blindDialog").open) return;
+  if (comparison.active && event.key.toLowerCase() !== "f") return;
   if (event.key === "Escape") {
-    player.stop();
+    stopPlayback();
     if (state.armed) setArmed(false);
   }
   if ((event.code === "Space" || event.key === " ") && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -745,7 +872,8 @@ document.addEventListener("keydown", (event) => {
     if (target?.matches('input[type="checkbox"]') && !state.armed && !state.recording && !player.active) return;
     event.preventDefault();
     if (event.repeat) return;
-    if (state.recording) stopRecording();
+    if (state.pendingCell) stopPlayback();
+    else if (state.recording) stopRecording();
     else if (state.armed) {
       if ($("recordTrigger").value === "space") startRecording();
     } else togglePlayback();

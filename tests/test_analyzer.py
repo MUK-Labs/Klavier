@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import unittest
 
-from analyzer import analyze_events
+from analyzer import analyze_events, prepare_variations
 
 
 def note(t, pitch, velocity, duration, channel=0):
@@ -172,6 +172,52 @@ class SectionTests(unittest.TestCase):
         result = json.loads(analyze_events(events, tail_ms=825))
         self.assertEqual(result["notes"][0]["duration"], 825)
         self.assertEqual(result["summary"]["duration_ms"], 825)
+
+
+class SyntheticVariationTests(unittest.TestCase):
+    def setUp(self):
+        self.events = sorted(
+            note(0, 60, 42, 100) + note(300, 64, 77, 220) + note(320, 67, 55, 190)
+            + note(700, 71, 99, 290) + note(1420, 64, 74, 120) + note(1900, 60, 33, 180)
+            + [{"t": 380, "data": [176, 64, 127]}, {"t": 1660, "data": [176, 64, 0]}],
+            key=lambda event: event["t"])
+        self.selection = {"firstNote": 1, "endNote": 5}
+        self.render = prepare_variations(json.dumps(self.events), json.dumps(self.selection), 85, 70)
+
+    def test_grid_and_timeline_have_identical_midi_and_selection_anchors(self):
+        for controls in [
+                {"velocity": {"gain": 1.75, "axis": 76}, "articulation": {"gain": 0}},
+                {"density": {"gain": 0.8}, "pace": {"gain": 0.3, "axis": 120}},
+                {"velocity": {"gain": 0}, "pace": {"gain": 2}},
+                {"density": {"gain": 2}, "articulation": {"gain": 2}}]:
+            with self.subTest(controls=controls):
+                result = json.loads(self.render(json.dumps(controls), True))
+                timeline = json.loads(analyze_events(self.events, controls_json=controls,
+                                                     selection_json=self.selection, tail_ms=85))
+                self.assertEqual(result["edited_events"], timeline["edited_events"])
+                self.assertEqual(result["summary"]["duration_ms"], timeline["summary"]["duration_ms"])
+                self.assertEqual([n["onset"] for n in result["notes"]], [n["onset"] for n in timeline["notes"]])
+                self.assertEqual(set(result["series"]), set(controls))
+
+    def test_original_after_edits_and_miniature_values(self):
+        self.render('{"velocity":{"gain":0},"density":{"gain":0}}', True)
+        original = json.loads(self.render('{"velocity":{"gain":1},"pace":{"gain":1}}', True))
+        self.assertIsNone(original["edited_events"])
+        self.assertEqual(original["series"]["velocity"], [77, 55, 99, 74])
+        self.assertEqual(original["series"]["pace"], [390, 720])
+        self.assertEqual(original["summary"]["duration_ms"], 2165)
+        preview = json.loads(self.render('{"articulation":{"gain":0},"density":{"gain":1}}', False))
+        self.assertNotIn("edited_events", preview)
+        self.assertEqual(preview["series"]["articulation"], [220] * 4)
+        self.assertEqual(preview["series"]["density"], [2000 / 390, 1000 / 720])
+
+    def test_long_previews_are_bounded_and_partial_chords_have_no_timing_interval(self):
+        events = [event for i in range(500) for event in note(i * 500, 60, 64, 350)]
+        render = prepare_variations(json.dumps(events), "null", 0, 70)
+        result = json.loads(render('{"pace":{"gain":1},"velocity":{"gain":1}}', False))
+        self.assertEqual(result["series"], {"pace": [500] * 48, "velocity": [64] * 48})
+        render = prepare_variations(json.dumps(self.events), '{"firstNote":2,"endNote":4}', 0, 70)
+        self.assertEqual(json.loads(render('{"pace":{"gain":0}}', False))["series"]["pace"], [])
 
 
 if __name__ == "__main__":

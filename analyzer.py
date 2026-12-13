@@ -7,6 +7,7 @@ Python's standard library so the app stays lightweight on GitHub Pages.
 from __future__ import annotations
 
 import json
+import math
 import statistics
 from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
@@ -101,6 +102,105 @@ def _attacks(groups):
     return result
 
 
+def _complete_groups(notes, groups, start, end):
+    """Only intervals between two fully included chords can change."""
+    first_event = notes[start]["_on"] if start < len(notes) else float("inf")
+    stop_event = notes[end]["_on"] if end < len(notes) else float("inf")
+    first = bisect_left(groups, first_event, key=lambda group: group[0]["_on"])
+    stop = bisect_left(groups, stop_event, key=lambda group: group[-1]["_on"])
+    return slice(first, stop)
+
+
+def compare_takes(takes_json, threshold=70):
+    """Measure each performance on its own clock and align only the display positions."""
+    takes = json.loads(takes_json) if isinstance(takes_json, str) else takes_json
+    pair = []
+    for take in takes:
+        events = sorted(take["events"], key=itemgetter("t"))
+        notes, _ = _reconstruct(events, take.get("tailMs", 0))
+        pair.append(notes)
+    a, b = pair
+    if not a or not b:
+        raise ValueError("Both performances need MIDI notes.")
+    if len(a) != len(b):
+        raise ValueError(f"Different note counts. A has {len(a)} notes and B has {len(b)}. "
+                         "Choose performances of the same notes.")
+
+    def boundaries(notes):
+        ends = set()
+        index = 0
+        for group in _attack_groups(notes, threshold):
+            index += len(group)
+            ends.add(index)
+        return ends
+
+    # A rolled chord may be split in one take. Use only boundaries present
+    # in both, then pair identical pitches within each corresponding attack.
+    edges = [0] + sorted(boundaries(a) & boundaries(b))
+    groups = [[], []]
+    for start, end in zip(edges, edges[1:]):
+        for i, notes in enumerate(pair):
+            groups[i].append(sorted(notes[start:end], key=itemgetter("pitch")))
+        if [n["pitch"] for n in groups[0][-1]] != [n["pitch"] for n in groups[1][-1]]:
+            raise ValueError(f"The pitches differ at attack {len(groups[0])}, starting at note {start + 1}. "
+                             "Choose performances with the same notes in the same order.")
+
+    def relative(t, notes):
+        span = notes[-1]["onset"] - notes[0]["onset"]
+        return (t - notes[0]["onset"]) / span if span > 0 else 0.5
+
+    attacks = [_attacks(g) for g in groups]
+    strikes, intervals = [], []
+    for i, (left, right) in enumerate(zip(*groups)):
+        has_next = i + 1 < len(groups[0])
+        for notes in zip(left, right):
+            point = {
+                "x": _mean(relative(n["onset"], take) for n, take in zip(notes, pair)),
+                "pitches": [notes[0]["pitch"]],
+                "velocity": [n["velocity"] for n in notes],
+            }
+            if not any(n.get("open") for n in notes):
+                point["length"] = [n["duration"] for n in notes]
+                if has_next:
+                    gaps = [track[i + 1]["t"] - n["onset"] for track, n in zip(attacks, notes)]
+                    if min(gaps) > 0:
+                        point["ratio"] = [n["duration"] / gap for n, gap in zip(notes, gaps)]
+            strikes.append(point)
+        if has_next:
+            times = [track[i]["ioi_ms"] for track in attacks]
+            intervals.append({
+                "x": _mean(relative(track[i]["t"], take) for track, take in zip(attacks, pair)),
+                "pitches": [n["pitch"] for n in left],
+                "interval": times,
+                "pace": [60000 / duration for duration in times],
+                "density": [track[i]["density"] for track in attacks],
+            })
+    return json.dumps({"notes": sorted(strikes, key=itemgetter("x")), "intervals": intervals},
+                      separators=(",", ":"))
+
+
+def _gain_at(curve, position):
+    """Interpolate the time envelope between adjacent control points."""
+    points = curve["points"]
+    i = bisect_right(points, position, key=itemgetter(0))
+    if not i:
+        return points[0][1]
+    if i == len(points):
+        return points[-1][1]
+    x0, y0 = points[i - 1]
+    x1, y1 = points[i]
+    t = (position - x0) / (x1 - x0)
+    if curve["shape"] == "exponential":
+        t = math.expm1(t * math.log(9)) / 8
+    elif curve["shape"] == "logarithmic":
+        t = math.log1p(8 * t) / math.log(9)
+    elif curve["shape"] == "reverseExp":
+        t = 1 - math.expm1((1 - t) * math.log(9)) / 8
+    elif curve["shape"] == "reverseLog":
+        t = 1 - math.log1p(8 * (1 - t)) / math.log(9)
+    return y0 + (y1 - y0) * t
+
+
 def _edit(events, notes, groups, attacks, controls, threshold, selection):
     """Scale deviations on a fresh copy. The recording remains the source of every edit."""
     start, end = 0, len(notes)
@@ -110,12 +210,8 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
         else:  # Older selections used points on the original timeline.
             start = bisect_left(notes, selection["startMs"], key=itemgetter("onset"))
             end = bisect_left(notes, selection["endMs"], key=itemgetter("onset"))
-        # Only intervals between two fully included chords can change.
-        first_event = notes[start]["_on"] if start < len(notes) else len(events)
-        stop_event = notes[end]["_on"] if end < len(notes) else len(events)
-        first = bisect_left(groups, first_event, key=lambda group: group[0]["_on"])
-        stop = bisect_left(groups, stop_event, key=lambda group: group[-1]["_on"])
-        groups, attacks = groups[first:stop], attacks[first:stop]
+        complete = _complete_groups(notes, groups, start, end)
+        groups, attacks = groups[complete], attacks[complete]
 
     selected = notes[start:end]
     defaults = {
@@ -126,18 +222,27 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
     }
     axes = {k: controls.get(k, {}).get("axis") or default for k, default in defaults.items()}
     gains = {k: controls.get(k, {}).get("gain", 1) for k in defaults}
+    curves = {k: control["curve"] for k, control in controls.items() if control.get("curve", {}).get("enabled")}
+    active = {k: any(y != 1 for _, y in curves[k]["points"]) if k in curves else gains[k] != 1 for k in defaults}
     limits = {k: 0 for k in defaults}
     info = {"axes": axes, "limited": limits, "selected_notes": len(selected)}
-    if not selected or all(gain == 1 for gain in gains.values()):
+    if not selected or not any(active.values()):
         return None, info
 
-    def scale(key, value):
+    # Evaluate against the original clock so retiming never feeds back into the curve.
+    origin = selected[0]["onset"]
+    span = selected[-1]["onset"] - origin
+
+    def scale(key, value, time):
         axis = axes[key]
-        if gains[key] == 1 or axis is None:
+        if not active[key] or axis is None:
+            return value
+        gain = _gain_at(curves[key], (time - origin) / span if span else 0) if key in curves else gains[key]
+        if gain == 1:
             return value
         if key == "pace":
             axis = 60000 / axis
-        return axis + gains[key] * (value - axis)
+        return axis + gain * (value - axis)
 
     def limit(key, value, lower, upper):
         bounded = _clamp(value, lower, upper)
@@ -151,10 +256,11 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
         gap = groups[i + 1][0]["onset"] - groups[i][0]["onset"]
         # Keep distinct attacks separate, even when expanding fast deviations.
         minimum = min(ioi, max(80, ioi - gap + threshold + 1))
-        interval = limit("pace", scale("pace", ioi), minimum, float("inf"))
-        if gains["density"] != 1:
+        midpoint = attack["t"] + ioi / 2
+        interval = limit("pace", scale("pace", ioi, midpoint), minimum, float("inf"))
+        if active["density"]:
             count_ms = 1000 * attack["size"]
-            rate = scale("density", count_ms / interval)
+            rate = scale("density", count_ms / interval, midpoint)
             # A zero/negative rate would imply an infinite or reversed interval.
             rate = limit("density", rate, count_ms / max(10000, interval), count_ms / minimum)
             interval = count_ms / rate
@@ -187,11 +293,11 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
         inside = start <= index < end
         on = edited[note["_on"]]
         if inside:
-            velocity = limit("velocity", scale("velocity", note["velocity"]), 1, 127)
+            velocity = limit("velocity", scale("velocity", note["velocity"], note["onset"]), 1, 127)
             on["data"] = [*on["data"][:2], int(velocity + 0.5)]
         if note.get("open"):
             continue
-        duration = scale("articulation", note["duration"]) if inside else note["duration"]
+        duration = scale("articulation", note["duration"], note["onset"]) if inside else note["duration"]
         # Keep releases FIFO for overlapping strikes of the same key.
         earliest = max(on["t"] + min(1, note["duration"]), last_off.get(key, 0))
         off = edited[note["_off"]]
@@ -201,6 +307,49 @@ def _edit(events, notes, groups, attacks, controls, threshold, selection):
             release = on["t"] + duration
         off["t"] = last_off[key] = limit("articulation", release, earliest, float("inf"))
     return sorted(edited, key=lambda event: event["t"]), info
+
+
+def prepare_variations(events_json, selection_json, tail_ms, threshold):
+    """Reuse the original strikes for a grid without computing full timeline frames per cell."""
+    events = sorted(json.loads(events_json), key=itemgetter("t"))
+    selection = json.loads(selection_json)
+    notes, _ = _reconstruct(events, tail_ms)
+    groups = _attack_groups(notes, threshold)
+    attacks = _attacks(groups)
+    start, end = (selection["firstNote"], selection["endNote"]) if selection else (0, len(notes))
+    complete = _complete_groups(notes, groups, start, end)
+
+    def samples(values):
+        # Bound thumbnail size for long recordings, retaining the order of the attacks.
+        n = len(values)
+        if n <= 48:
+            return values
+        return [_mean(values[i * n // 48:(i + 1) * n // 48]) for i in range(48)]
+
+    def render(controls_json, include_midi):
+        controls = json.loads(controls_json)
+        edited, info = _edit(events, notes, groups, attacks, controls, threshold, selection)
+        current = notes if edited is None else _reconstruct(edited, tail_ms)[0]
+        section = current[start:end]
+        series = {}
+        if "velocity" in controls:
+            series["velocity"] = samples([n["velocity"] for n in section])
+        if "articulation" in controls:
+            series["articulation"] = samples([n["duration"] for n in section])
+        if "pace" in controls or "density" in controls:
+            intervals = _attacks(_attack_groups(current, threshold)[complete])[:-1]
+            if "pace" in controls:
+                series["pace"] = samples([a["ioi_ms"] for a in intervals])
+            if "density" in controls:
+                series["density"] = samples([a["density"] for a in intervals])
+        result = {"series": series, "limited": sum(info["limited"].values())}
+        if include_midi:
+            result["edited_events"] = edited
+            result["notes"] = [{"onset": n["onset"]} for n in current] if selection else []
+            result["summary"] = {"duration_ms": (edited or events)[-1]["t"] + tail_ms if events else 0}
+        return json.dumps(result, separators=(",", ":"))
+
+    return render
 
 
 def _articulation_values(groups, attacks):

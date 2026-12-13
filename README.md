@@ -19,6 +19,8 @@ A static, local-first web application for live MIDI visualization aimed at expre
 - Full-width **Expressive timeline** with optional MIDI marks and a **Variability** view
 - Optional **Performance Worm** (pace × velocity)
 - Four variation controls with editable axes, individual resets and a draggable timeline selection
+- **Variation grid** for hearing synthetic alternatives along one or two measurements
+- **Blind test** for comparing a randomized subset of the grid by ear
 - Automatic local session persistence in IndexedDB when recording stops
 - Reopen/delete previous sessions
 - MIDI export of the selected performance, JSON export of raw data, controls and analysis, and CSV export of curves and rates
@@ -61,6 +63,29 @@ Velocity and articulation apply to notes struck inside the selection, even if th
 Moving the handles reapplies the current settings to the new selection from the original recording. **Whole take** lets you hear the passage in context while keeping the edits local. **Clear selection** applies the controls to the entire take.
 
 **Export MIDI** writes the full displayed take regardless of playback range, as a single-track MIDI file with half-millisecond resolution. It includes channel messages and closes any held notes at the end. Use **Export JSON** for the complete original event stream, the settings and the analysis, including `edited_events` when edits are active. **Export CSV** includes all four signed rates alongside the descriptor values.
+
+## Compare synthetic variations
+
+1. Load a take or choose **Demo performance**. Optionally select a passage and set the axes in **Shape variation**.
+2. Open **Variation grid** beside **Timeline**. The first row compares velocity at 0×, 0.5×, 1×, 1.5× and 2×. The middle cell always plays the original recording.
+3. Choose a horizontal measurement. Set **Vertical** to a different measurement for a two-dimensional grid, or leave it at **None** for a single row. The slider handles and **From** and **To** fields set the gain range independently for each measurement.
+4. Choose 1–24 variations per measurement and click **Generate variations**. The default of four gives four alternatives plus the original. With two measurements this produces a 5 × 5 grid of 24 combinations and the original. The center column varies only the vertical measurement. The center row varies only the horizontal measurement.
+5. Select a MIDI output and click a cell to hear it from the start. Clicking the same cell again pauses or resumes. **Loop**, **Space**, **Esc** and the **Selection** and **Whole take** buttons work here too. Use arrow keys to move focus between cells and Enter to audition one.
+6. Return to **Timeline** to keep your previous edits. **Use on timeline** instead copies the selected gains to the editor for fine-tuning, saving or export.
+
+Every cell starts from the original recording, uses your axis settings and applies gains only to the selected notes when a passage is marked. Unchosen measurements stay at 1×. The original stays in the middle even if the requested range lies entirely above or below 1×. Gains use the same 0.01× increments as the editor.
+
+The small plots follow the order of the notes or attacks. Velocity shows strike values, pace shows the intervals between complete attacks, articulation shows key durations and density shows notes per second at each attack. Longer series are averaged into 48 points. Each measurement shares one scale across the grid. For larger sets, the app prepares MIDI on demand and gives the clicked cell priority.
+
+### Run a blind test
+
+1. Generate a **Variation grid** and click **Blind test**. Set **Total samples** to the number of letters you want to compare. The default is four, or fewer for a smaller grid.
+2. Choose **Always include**, **Always exclude** or **Random** for the original recording. Random gives the original a 50% chance of inclusion. When included, it occupies one of the sample slots, so the total stays constant.
+3. Open **Eligible variations** to narrow the pool or leave every variation checked. The app draws distinct cells without replacement. Random requires enough eligible variations to fill all the slots in case the original is absent.
+4. Choose **Start test**. Click the letters to hear the samples through MIDI out, in any order and as often as you like. Each letter keeps its assignment throughout the round. After Z, labels continue with AA, AB and so on. The clock, gains, plots and original indicator stay hidden.
+5. **Reveal identities** shows the settings behind each letter and identifies the original if present. **New test** lets you change the setup and draw a fresh round. **Back to grid** ends the test and returns to your earlier selection.
+
+Different cells can sound identical when a passage has little variation or too few attacks for a timing edit. The blind test compares grid settings and does not check for identical MIDI output.
 
 ## Play through MIDI out
 
@@ -159,6 +184,9 @@ Canvas visualizations
 - `index.html` — interface
 - `styles.css` — visual design
 - `app.js` — MIDI capture, controls, storage and exports
+- `variations.mjs` — gain sampling, grid combinations, blind test draws and timeline control values
+- `blind-test.js` — test setup, lettered listening buttons and identity reveal
+- `variation-grid.js` and `variation-grid.css` — synthetic variations, previews and audition controls
 - `timeline.js` — timeline and Worm rendering
 - `selection.js` — timeline selection, handles and keyboard controls
 - `passage.mjs` — selection anchors and their positions in each version of a take
@@ -169,7 +197,7 @@ Canvas visualizations
 
 ## Tests
 
-Run the analyzer, selection, MIDI playback and export tests from the project root. Playback tests use a simulated clock and port.
+Run the analyzer, selection, variation grid, MIDI playback and export tests from the project root. Playback tests use a simulated clock and port.
 
 ```bash
 python3 -B -m unittest discover -s tests

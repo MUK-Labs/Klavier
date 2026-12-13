@@ -6,6 +6,9 @@
   <meta name="description" content="Browser-based MIDI visualization for expressive performance pedagogy and artistic research." />
   <title>Expressive Performance Lab</title>
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./variation-grid.css" />
+  <link rel="stylesheet" href="./compare.css" />
+  <link rel="stylesheet" href="./gain-curves.css" />
 </head>
 <body>
   <header class="app-header">
@@ -14,6 +17,22 @@
       <h1>Expressive Performance Lab</h1>
     </div>
     <div class="header-actions">
+      <div class="segmented workspace-switch" role="group" aria-label="Workspace">
+        <button id="timelineTab" aria-pressed="true" aria-controls="performanceView">Timeline</button>
+        <button id="gridTab" aria-pressed="false" aria-controls="gridView" disabled title="Load a performance to generate variations">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+            <path d="M0 0h4v4H0zm5 0h4v4H5zm5 0h4v4h-4zM0 5h4v4H0zm10 0h4v4h-4zM0 10h4v4H0zm5 0h4v4H5zm5 0h4v4h-4z"/>
+            <path fill="var(--accent)" d="M5 5h4v4H5z"/>
+          </svg>
+          Variation grid
+        </button>
+        <button id="compareTab" aria-pressed="false" aria-controls="compareView">
+          <svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M1 3l5 4 4-5 5 7M1 12l5-2 4 2 5-9"/>
+          </svg>
+          Compare
+        </button>
+      </div>
       <button id="fullscreenButton" class="fullscreen-button" title="Toggle fullscreen (F)">⛶ Fullscreen</button>
       <div class="engine-status">
         <span class="status-dot" id="pythonDot"></span>
@@ -55,7 +74,7 @@
           <span id="outputStatus" class="muted" role="status">Connect MIDI to list outputs.</span>
         </div>
         <div class="control-group playback-group">
-          <div class="segmented" role="group" aria-label="Timeline and playback source">
+          <div class="segmented" id="sourceSwitch" role="group" aria-label="Timeline and playback source">
             <button id="originalSource" aria-pressed="true">Original</button>
             <button id="variationSource" aria-pressed="false" disabled>Variation</button>
           </div>
@@ -70,6 +89,163 @@
       </div>
     </section>
 
+    <section id="compareView" hidden aria-label="Compare performances">
+      <div class="compare-tools">
+        <div class="compare-sources">
+          <label><span>A</span><select id="compareA" aria-label="Performance A"></select></label>
+          <button id="compareSwap" aria-label="Swap performances" title="Swap performances">⇄</button>
+          <label><span>B</span><select id="compareB" aria-label="Performance B"></select></label>
+          <button id="comparePrint" disabled>Print / Save PDF</button>
+        </div>
+        <div class="compare-options">
+          <div class="segmented" id="compareLanes" role="group" aria-label="Measurement">
+            <button data-key="velocity" aria-pressed="true">Velocity</button>
+            <button data-key="pace" aria-pressed="false">Pace</button>
+            <button data-key="articulation" aria-pressed="false">Articulation</button>
+            <button data-key="density" aria-pressed="false">Density</button>
+          </div>
+          <div class="view-controls">
+            <label id="compareUnitLabel" hidden>Measure <select id="compareUnit"></select></label>
+            <label>Detail <select id="compareDetail">
+              <option value="1">Individual values</option>
+              <option value="5">5-point average</option>
+              <option value="11">11-point average</option>
+              <option value="25">25-point average</option>
+            </select></label>
+          </div>
+        </div>
+      </div>
+      <div class="compare-notice" id="compareNotice">
+        <h2>Compare performances</h2>
+        <p id="compareMessage" role="status"></p>
+        <button id="compareExample">Try an example</button>
+      </div>
+      <article id="comparePaper" hidden>
+        <div class="paper-topline">
+          <span>Expressive Performance Lab</span>
+          <span id="compareCount"></span>
+        </div>
+        <div class="paper-heading">
+          <div><h2 id="compareTitle"></h2><p id="compareDescription"></p></div>
+          <div id="compareDifference"></div>
+        </div>
+        <div id="compareLegend">
+          <div><span class="sample-line"></span><b>A</b><span id="compareNameA"></span><strong id="compareMeanA"></strong></div>
+          <div><span class="sample-line"></span><b>B</b><span id="compareNameB"></span><strong id="compareMeanB"></strong></div>
+        </div>
+        <div class="compare-figure">
+          <svg id="compareChart" role="img" aria-labelledby="compareTitle compareDescription" tabindex="0"></svg>
+          <div id="compareReadout" hidden></div>
+        </div>
+        <div class="paper-notes">
+          <p id="compareMethod"></p>
+          <p id="compareDetailNote"></p>
+        </div>
+      </article>
+    </section>
+
+    <section id="gridView" hidden aria-label="Synthetic variations">
+      <form class="card grid-settings" id="gridForm">
+        <div>
+          <div class="grid-settings-heading">
+            <h2>Synthetic variations</h2>
+            <button type="button" id="gridSetupToggle" aria-expanded="false">Settings</button>
+          </div>
+          <p id="gridTake" class="view-note"></p>
+        </div>
+        <label class="grid-count">Variations per measurement
+          <input type="number" id="gridCount" min="1" max="24" step="1" value="4" required />
+        </label>
+        <div id="gridAxes"></div>
+        <div>
+          <button type="submit" class="primary" id="generateGrid">Generate variations</button>
+          <p id="gridError" role="alert" hidden></p>
+          <p class="view-note">Cells use constant gains and your timeline axes. Other gains stay at 1×. Time curves stay on the timeline.</p>
+        </div>
+      </form>
+
+      <article class="card grid-results" aria-label="Variation previews">
+        <div class="card-heading">
+          <div id="gridLegend"></div>
+          <div class="view-controls">
+            <span id="gridTotal" class="muted" role="status"></span>
+            <button id="blindSetup" aria-haspopup="dialog">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <path d="M2 14v-4a8 8 0 0 1 16 0v4"/>
+                <rect x="2" y="10" width="4.5" height="7.5" rx="1.5"/>
+                <rect x="13.5" y="10" width="4.5" height="7.5" rx="1.5"/>
+              </svg>
+              Blind test
+            </button>
+          </div>
+        </div>
+        <div class="grid-scroll">
+          <div id="gridMatrix" role="group" aria-label="Click a cell to play"></div>
+        </div>
+        <div class="grid-choice">
+          <div>
+            <strong id="gridPicked" aria-live="polite"></strong>
+            <p class="view-note" id="gridHint"></p>
+          </div>
+          <button id="useVariation">Use on timeline</button>
+        </div>
+      </article>
+    </section>
+
+    <dialog id="blindDialog" aria-labelledby="blindDialogTitle">
+      <form id="blindForm">
+        <div>
+          <h2 id="blindDialogTitle">Set up a blind test</h2>
+          <p class="view-note">Draw samples from this grid and assign them letters in random order.</p>
+        </div>
+        <div class="blind-fields">
+          <label>Total samples
+            <input id="blindCount" type="number" min="1" step="1" required value="4" />
+          </label>
+          <label>Original recording
+            <select id="blindOriginal">
+              <option value="random">Random (50%)</option>
+              <option value="include">Always include</option>
+              <option value="exclude">Always exclude</option>
+            </select>
+          </label>
+        </div>
+        <p id="blindRule" class="view-note"></p>
+        <details id="blindPool">
+          <summary>Eligible variations <span id="blindPoolCount"></span></summary>
+          <div class="button-row">
+            <button type="button" id="blindAll">Select all</button>
+            <button type="button" id="blindNone">Clear all</button>
+          </div>
+          <div id="blindChoices"></div>
+        </details>
+        <p id="blindError" role="alert" hidden></p>
+        <div class="button-row">
+          <button type="button" id="blindCancel">Cancel</button>
+          <button class="primary" id="blindStart">Start test</button>
+        </div>
+      </form>
+    </dialog>
+
+    <section class="card" id="blindView" hidden aria-labelledby="blindTitle">
+      <div class="card-heading">
+        <div>
+          <h2 id="blindTitle" tabindex="-1">Blind test</h2>
+          <p id="blindInstructions">Choose a letter to listen. Play the samples in any order.</p>
+        </div>
+        <div class="button-row">
+          <button id="blindNew">New test</button>
+          <button id="blindReveal">Reveal identities</button>
+        </div>
+      </div>
+      <div id="blindSamples" role="group" aria-label="Listening samples"></div>
+      <div class="blind-footer">
+        <button id="blindBack">← Back to grid</button>
+        <span class="muted" id="blindHint" role="status"></span>
+      </div>
+    </section>
+
+    <div id="performanceView">
     <section class="viz-grid">
       <article class="card timeline-card">
         <div class="timeline-heading">
@@ -136,6 +312,36 @@
         </div>
       </div>
       <div id="controls" class="controls"></div>
+      <div id="gainEditor" hidden>
+        <div class="curve-tools">
+          <h3 id="curveTitle"></h3>
+          <div class="segmented" role="group" aria-label="Editing tool">
+            <button id="pointTool" aria-pressed="true">Points</button>
+            <button id="drawTool" aria-pressed="false">Draw</button>
+          </div>
+          <label>Preset
+            <select id="curvePreset">
+              <option value="flat">Flat</option>
+              <option value="linear">Linear</option>
+              <option value="exponential">Exponential</option>
+              <option value="logarithmic">Logarithmic</option>
+              <option value="custom" disabled>Custom</option>
+            </select>
+          </label>
+          <button id="reverseCurve">Reverse</button>
+          <button id="closeCurve">Done</button>
+        </div>
+        <svg id="curvePlot" tabindex="0" role="group" aria-labelledby="curveTitle" aria-describedby="curveHelp"></svg>
+        <div class="curve-tools">
+          <div class="curve-tools" id="pointFields">
+            <label>Time (%) <input id="curveTime" type="number" step="1" min="0" max="100"/></label>
+            <label>Gain (×) <input id="curveGain" type="number" step=".01" min="0" max="2"/></label>
+            <button id="removePoint">Remove point</button>
+          </div>
+          <p class="view-note" id="curveHelp"></p>
+        </div>
+        <p class="view-note" id="curveSpan"></p>
+      </div>
       <p class="view-note">Pace adjusts the time between attacks. Density then shifts whole attacks, which can also change pace. <span id="limitNote" role="status"></span></p>
     </section>
 
@@ -170,6 +376,7 @@
       <p><strong>Record</strong> arms the input. Start with Space or the first incoming MIDI message, then press Space to finish. Esc cancels arming.</p>
       <p>Edits respect the MIDI velocity range, keep releases in order and keep attacks separate. Density extensions are limited to 10 seconds per interval, or the existing interval if longer. MIDI and CSV export the current view of the performance. JSON also includes the original events and controls.</p>
     </details>
+    </div>
   </main>
 
   <footer>Expressive Performance Lab · v0.3 · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a></footer>
