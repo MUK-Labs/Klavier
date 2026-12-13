@@ -25,7 +25,7 @@ export class ScorePanel {
       event.target.value = "";
     };
     $("demoScore").onclick = () => this.read("Demo phrase.musicxml", async () => {
-      const response = await fetch("./demo.musicxml");
+      const response = await fetch("./demo.musicxml" + new URL(import.meta.url).search);
       if (!response.ok) throw Error("Could not load the example score.");
       return response.blob();
     });

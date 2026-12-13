@@ -230,7 +230,7 @@ function changeSelection(range, newPassage = false) {
   scheduleAnalysis();
 }
 
-const worker = new Worker("./pyworker.mjs", { type: "module" });
+const worker = new Worker("./pyworker.mjs" + new URL(import.meta.url).search, { type: "module" });
 const scores = new ScorePanel(worker, download, () => {
   if (!scores.positions) restoreControl("microtiming");
   updateControls();

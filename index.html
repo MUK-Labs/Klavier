@@ -5,13 +5,52 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="description" content="Browser-based MIDI visualization for expressive performance pedagogy and artistic research." />
   <title>Expressive Performance Lab</title>
-  <link rel="stylesheet" href="./styles.css" />
-  <link rel="stylesheet" href="./variation-grid.css" />
-  <link rel="stylesheet" href="./compare.css" />
-  <link rel="stylesheet" href="./gain-curves.css" />
-  <link rel="stylesheet" href="./score.css" />
+  <style>
+    /* Keep recovery usable even if the primary stylesheet is unavailable. */
+    #startupError:not([hidden]) ~ * { display: none !important; }
+    #startupError:not([hidden]) {
+      display: block; max-width: 32rem; margin: 12vh auto; padding: 1.5rem;
+      font: 1rem/1.5 system-ui, sans-serif; color: #f2f3f5; background: #181a1f; border-radius: 12px;
+    }
+    #startupError a { color: #a7f3d0; }
+  </style>
+  <script>
+    // Keep the static Pages release together, including nested module imports.
+    const release = "0.3.1";
+    const pageUrl = new URL(location.href);
+    const retry = pageUrl.searchParams.has("retry");
+    const assetQuery = "?v=" + release + (retry ? "&retry=" + Date.now() : "");
+    const styles = ["styles", "variation-grid", "compare", "gain-curves", "score"];
+    const stylesReady = Promise.all(styles.map(name => new Promise(resolve => {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.setAttribute("blocking", "render");
+      link.href = "./" + name + ".css" + assetQuery;
+      // A cached zero-byte response can trigger load instead of error.
+      link.onload = () => resolve(Boolean(link.sheet?.cssRules.length));
+      link.onerror = () => resolve(false);
+      document.head.append(link);
+    })));
+
+    const modules = ["app.js", "timeline.js", "selection.js", "variation-grid.js", "blind-test.js",
+      "compare.js", "gain-curves.js", "score.js", "alignment.mjs", "midi.mjs", "playback.mjs",
+      "passage.mjs", "variations.mjs"];
+    const map = document.createElement("script");
+    map.type = "importmap";
+    map.textContent = JSON.stringify({
+      imports: Object.fromEntries(modules.map(file => ["./" + file, "./" + file + assetQuery])),
+    });
+    document.head.append(map);
+  </script>
 </head>
 <body>
+  <noscript>
+    <style>noscript ~ * { display: none !important; }</style>
+    Enable JavaScript to run Expressive Performance Lab.
+  </noscript>
+  <p id="startupError" role="alert" hidden>
+    The lab couldn’t load all its files. Check your connection and <a href="?retry">try again</a>.
+  </p>
   <header class="app-header">
     <div>
       <div class="eyebrow">MIDI · PYTHON · LOCAL-FIRST</div>
@@ -441,7 +480,27 @@
     </div>
   </main>
 
-  <footer>Expressive Performance Lab · v0.3 · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a></footer>
-  <script type="module" src="./app.js"></script>
+  <footer>Expressive Performance Lab · v<span id="release"></span> · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a></footer>
+  <script type="module">
+    document.getElementById("release").textContent = release;
+    try {
+      if (!(await stylesReady).every(Boolean)) throw Error("Missing or empty stylesheet");
+      await import("./app.js");
+      if (!document.getElementById("velocityGain")) throw Error("App did not initialize");
+      if (retry) {
+        pageUrl.searchParams.delete("retry");
+        history.replaceState(null, "", pageUrl);
+      }
+    } catch (error) {
+      console.error(error);
+      if (!retry) {
+        pageUrl.searchParams.set("retry", "1");
+        location.replace(pageUrl);
+      } else {
+        document.getElementById("startupError").hidden = false;
+        document.getElementById("pythonStatus").textContent = "Startup failed";
+      }
+    }
+  </script>
 </body>
 </html>

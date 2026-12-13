@@ -4,11 +4,19 @@ let pyodide;
 let analyzeEvents;
 let renderCell;
 let importScore;
+const assetQuery = new URL(import.meta.url).search;
+
+async function loadSource(file) {
+  const response = await fetch(file + assetQuery, { cache: "no-cache" });
+  if (!response.ok) throw Error("Could not load " + file);
+  const source = await response.text();
+  if (!source.trim()) throw Error("Empty response for " + file);
+  await pyodide.runPythonAsync(source);
+}
 
 async function initialize() {
   pyodide = await loadPyodide();
-  const source = await (await fetch("./analyzer.py", { cache: "no-cache" })).text();
-  await pyodide.runPythonAsync(source);
+  await loadSource("./analyzer.py");
   analyzeEvents = pyodide.globals.get("analyze_events");
   self.postMessage({ type: "ready" });
 }
@@ -26,14 +34,12 @@ self.onmessage = async (event) => {
       let result;
       if (type === "score") {
         if (!importScore) {
-          const response = await fetch("./score.py", { cache: "no-cache" });
-          if (!response.ok) throw Error("Could not load the score reader. Try again.");
-          await pyodide.runPythonAsync(await response.text());
+          await loadSource("./score.py");
           importScore = pyodide.globals.get("import_score");
         }
         result = JSON.parse(importScore(event.data.bytes));
       } else {
-        const { alignScore } = await import("./alignment.mjs");
+        const { alignScore } = await import("./alignment.mjs" + assetQuery);
         const { notes, played, first, last } = event.data;
         result = alignScore(notes, played, first, last);
       }

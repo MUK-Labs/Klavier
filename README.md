@@ -198,6 +198,8 @@ Then open `http://localhost:8000` in a Web-MIDI-capable browser.
 
 The app has no backend and uploads no captured MIDI data.
 
+For each release, bump `release` in `index.html`. This versions the CSS, module imports, Python worker and local data files together. Add any new browser modules to the import map list there. If a stylesheet or startup module fails to load, the app retries once with fresh URLs. You can also open [the app with fresh files](https://muk-labs.github.io/Klavier/?retry=1) without clearing saved takes.
+
 ## Browser notes
 
 The app uses `navigator.requestMIDIAccess()`. Web MIDI requires a secure context and explicit user permission. GitHub Pages provides HTTPS. Browser support is not universal, so Chrome/Chromium is the safest target for the first prototype.
