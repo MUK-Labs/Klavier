@@ -72,6 +72,18 @@ Pace and density edits affect intervals between fully selected attacks. The defa
 
 The editor limits short intervals to keep attacks distinct and avoids shrinking intervals below 80 ms when they were at least that long. Density cannot extend an interval beyond 10 seconds or its incoming length, whichever is greater. Note releases preserve order for repeated strikes on the same channel and key. The analysis reports the number of limits applied per control under `edits.limited`.
 
+When enabled, a gain curve replaces the scalar gain in the same equations. Position is elapsed original time divided by the span between the first and last selected strikes. A single simultaneous attack uses position zero. Key properties use onset time and intervals use their original midpoint. Within each segment of the curve the interpolation parameter is linear, exponential `(9^t − 1) / 8`, or logarithmic `log(1 + 8t) / log(9)`. Drawing creates piecewise linear segments.
+
+## Comparing two takes
+
+Compare uses matched notes across the entire performance. It excludes leading silence and the release tail when computing relative position. For take `k`, position is `r_k = (onset − first onset) / (last onset − first onset)`. If all onsets coincide, position is 0.5. Both values in a pair are displayed at `(r_A + r_B) / 2`.
+
+Attack boundaries must occur at the same note index in both takes. This allows a rolled chord to occupy a single comparison interval even if one performance spreads the notes beyond the grouping threshold. Matching uses pitch within these groups and preserves strike order between distinct attacks. This method assumes the same musical material. It cannot resolve insertions, missing notes or substitutions.
+
+Velocity and key length are paired per note. The optional articulation ratio divides key length by the original time to the next attack center. Open keys are excluded from length and ratio statistics. Pace and attack density are computed separately in each performance before alignment, using the interval between consecutive matched attack centers. These point measurements use the same values that guide shape variation. The timeline's moving-window descriptors serve a different purpose.
+
+Moving averages use a centered window of paired samples, shortened at either end. Statistics use the unsmoothed pairs with equal weight. The mean absolute difference is the mean of `abs(A − B)` in the displayed unit.
+
 ## Performance Worm
 
 The optional Worm uses the following axes.

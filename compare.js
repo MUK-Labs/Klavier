@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const selectors = ["A", "B"].map(key => $("compare" + key));
 const metrics = {
-  velocity: ["Velocity", "MIDI note-on velocity", "MIDI"],
+  velocity: ["Velocity", "Note-on velocity", "MIDI"],
   pace: ["Pace", "60,000 divided by the recorded inter-onset interval in milliseconds", "BPM"],
   interval: ["Pace", "Time between consecutive attack centers", "ms"],
   length: ["Articulation", "Time from key press to release", "ms"],
@@ -26,13 +26,13 @@ function plottedPoints(samples, key, width) {
   });
 }
 
-function tickScale(points, key) {
+function tickScale(points) {
   let lo = Infinity, hi = -Infinity;
   for (const { values } of points) {
     lo = Math.min(lo, ...values);
     hi = Math.max(hi, ...values);
   }
-  const span = (hi - lo) || Math.max(1, hi * 0.1);
+  const span = Math.max(.1, (hi - lo) || Math.max(1, hi * 0.1));
   const step = Math.pow(10, Math.floor(Math.log10(span / 5)));
   const interval = [1, 2, 2.5, 5, 10].find(n => n * step >= span / 5) * step;
   const min = Math.max(0, Math.floor((lo - span * .07) / interval) * interval);
@@ -132,7 +132,7 @@ export class Comparison {
     }
     this.choices = choices.concat(edits);
     const previous = selectors.map(select => select.value);
-    this.populate(previous);
+    this.populate(previous.every(id => this.choices.some(t => t.id === id)) ? previous : []);
   }
 
   close() {
@@ -208,7 +208,9 @@ export class Comparison {
     $("comparePrint").disabled = false;
     $("compareTitle").textContent = title;
     $("compareDescription").textContent = description + " · " + unit;
-    $("compareCount").textContent = this.data.notes.length + " matched notes · " + (this.data.intervals.length + 1) + " attacks";
+    const count = this.data.notes.length, attacks = this.data.intervals.length + 1;
+    $("compareCount").textContent = count + " matched note" + (count === 1 ? "" : "s") +
+      " · " + attacks + " attack" + (attacks === 1 ? "" : "s");
     const diff = average(points.map(({ raw }) => Math.abs(raw[0] - raw[1])));
     $("compareDifference").innerHTML = `<span>Mean absolute difference</span><strong>${format(diff)} <small>${unit}</small></strong>`;
     selectors.forEach((select, i) => {
@@ -218,7 +220,7 @@ export class Comparison {
     });
     $("compareMethod").textContent = "Each horizontal position averages the two relative onsets, measured from first to last strike. Values come from each take before alignment.";
     $("compareDetailNote").textContent = (width === 1 ? "Individual values" : width + "-point moving average") +
-      " · " + points.length + " pairs. Statistics use the individual values.";
+      " · " + points.length + (points.length === 1 ? " pair." : " pairs.") + " Statistics use the individual values.";
     this.chart(print);
   }
 

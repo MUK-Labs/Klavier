@@ -1,3 +1,4 @@
+html:has(body.comparing) { color-scheme:light; background:white; }
 body.comparing {
   color-scheme:light; --bg:#f4f5f4; --panel:#fff; --panel-2:#fff; --border:#d9dfdf;
   --text:#192c33; --muted:#546469; --accent:#086966; --first:#086966; --second:#b54429;

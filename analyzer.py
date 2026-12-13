@@ -123,13 +123,15 @@ def compare_takes(takes_json, threshold=70):
     if not a or not b:
         raise ValueError("Both performances need MIDI notes.")
     if len(a) != len(b):
-        raise ValueError(f"Different note counts. A has {len(a)} notes and B has {len(b)}. "
+        raise ValueError(f"Different note counts. A has {len(a)} and B has {len(b)}. "
                          "Choose performances of the same notes.")
 
     def boundaries(notes):
         ends = set()
         index = 0
-        for group in _attack_groups(notes, threshold):
+        for rank, group in enumerate(_attack_groups(notes, threshold)):
+            for note in group:
+                note["_attack"] = rank
             index += len(group)
             ends.add(index)
         return ends
@@ -141,9 +143,16 @@ def compare_takes(takes_json, threshold=70):
     for start, end in zip(edges, edges[1:]):
         for i, notes in enumerate(pair):
             groups[i].append(sorted(notes[start:end], key=itemgetter("pitch")))
-        if [n["pitch"] for n in groups[0][-1]] != [n["pitch"] for n in groups[1][-1]]:
+        left, right = groups[0][-1], groups[1][-1]
+        if [n["pitch"] for n in left] != [n["pitch"] for n in right]:
             raise ValueError(f"The pitches differ at attack {len(groups[0])}, starting at note {start + 1}. "
                              "Choose performances with the same notes in the same order.")
+        # Staggered chord boundaries can merge several attacks into one block.
+        # Only allow a pitch reordering within a chord of at least one take.
+        ranks = sorted((x["_attack"], y["_attack"]) for x, y in zip(left, right))
+        if any(y[1] < x[1] for x, y in zip(ranks, ranks[1:])):
+            raise ValueError(f"The notes occur in different orders near note {start + 1}. "
+                             "Choose performances of the same passage.")
 
     def relative(t, notes):
         span = notes[-1]["onset"] - notes[0]["onset"]

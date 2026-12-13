@@ -19,6 +19,8 @@ A static, local-first web application for live MIDI visualization aimed at expre
 - Full-width **Expressive timeline** with optional MIDI marks and a **Variability** view
 - Optional **Performance Worm** (pace × velocity)
 - Four variation controls with editable axes, individual resets and a draggable timeline selection
+- Optional time curves for each gain, with points, freehand drawing and presets
+- Print-ready **Compare** charts for two performances of the same notes
 - **Variation grid** for hearing synthetic alternatives along one or two measurements
 - **Blind test** for comparing a randomized subset of the grid by ear
 - Automatic local session persistence in IndexedDB when recording stops
@@ -52,6 +54,17 @@ Clear a length or density axis to restore its automatic value. Pace applies firs
 
 **Show original** temporarily bypasses the edits. **Reset** in one box restores its 1× gain and default axis. **Reset all** restores all four boxes. Both keep any selection. **Save now** keeps the controls and selection with the original recording. Older sessions acquire the new measurements when reopened.
 
+### Vary a factor over time
+
+Turn on **Gain curve** in any measurement box. The curve replaces that slider and starts flat at its current value. The other measurements keep their own settings. The horizontal axis runs from the first to the last recorded strike in the take or selected passage. The vertical axis runs from 0× to 2×.
+
+- **Linear**, **Exponential** and **Logarithmic** create ramps. From a flat line, they span 0× to 2×. Otherwise, they connect the existing endpoints. **Reverse** flips the curve in time. **Flat** returns to the slider value.
+- In **Points**, click to add a point, drag to move it, or enter a precise time percentage and gain. Arrow keys move the selected point. Hold Shift for larger steps. Delete removes an interior point.
+- In **Draw**, drag across any part of the curve to replace it. Switch back to **Points** to refine the stroke.
+- **Done** closes the editor. Click **Edit curve** to reopen it. Turn **Gain curve** off to use the previous slider value and retain the drawing. **Reset** clears the drawing for that measurement.
+
+Velocity and articulation sample the curve at each original note onset. Pace and density use the midpoint between consecutive attack centers. Timing changes never alter where the curves are sampled. The curves work during playback and are preserved by **Save now** and JSON export.
+
 ### Vary a section
 
 After recording, drag across any lane of the timeline in either direction. **Select section** also gives you a starting range in the middle of the take. Drag either edge of the shaded region to adjust it. With a handle focused, use the arrow keys to move it by 10 ms or Shift and an arrow key for 100 ms. Escape cancels a drag.
@@ -73,7 +86,7 @@ Moving the handles reapplies the current settings to the new selection from the 
 5. Select a MIDI output and click a cell to hear it from the start. Clicking the same cell again pauses or resumes. **Loop**, **Space**, **Esc** and the **Selection** and **Whole take** buttons work here too. Use arrow keys to move focus between cells and Enter to audition one.
 6. Return to **Timeline** to keep your previous edits. **Use on timeline** instead copies the selected gains to the editor for fine-tuning, saving or export.
 
-Every cell starts from the original recording, uses your axis settings and applies gains only to the selected notes when a passage is marked. Unchosen measurements stay at 1×. The original stays in the middle even if the requested range lies entirely above or below 1×. Gains use the same 0.01× increments as the editor.
+Every cell starts from the original recording, uses your axis settings and applies constant gains only to the selected notes when a passage is marked. Unchosen measurements stay at 1×. **Use on timeline** turns off the time curves and retains their drawings. The original stays in the middle even if the requested range lies entirely above or below 1×. Gains use the same 0.01× increments as the editor.
 
 The small plots follow the order of the notes or attacks. Velocity shows strike values, pace shows the intervals between complete attacks, articulation shows key durations and density shows notes per second at each attack. Longer series are averaged into 48 points. Each measurement shares one scale across the grid. For larger sets, the app prepares MIDI on demand and gives the clicked cell priority.
 
@@ -86,6 +99,16 @@ The small plots follow the order of the notes or attacks. Velocity shows strike 
 5. **Reveal identities** shows the settings behind each letter and identifies the original if present. **New test** lets you change the setup and draw a fresh round. **Back to grid** ends the test and returns to your earlier selection.
 
 Different cells can sound identical when a passage has little variation or too few attacks for a timing edit. The blind test compares grid settings and does not check for identical MIDI output.
+
+## Compare two performances
+
+Open **Compare** and choose performances A and B. The selectors list saved recordings, available saved variations and the current timeline. If you have no recordings yet, **Try an example** opens two demo interpretations without saving them.
+
+The takes must contain the same pitches in the same order. Strikes within a chord can arrive in a different order. The chart aligns each matched note at the mean of its two relative positions from first to last strike. The original MIDI stays unchanged. A mismatch displays a message in place of a chart.
+
+Choose **Velocity** for note-on values, **Pace** for the BPM proxy or attack intervals, **Articulation** for note lengths or the duration ratio, and **Density** for notes per second at each attack. Timing measurements use the actual intervals in each take before alignment. The last attack has no outgoing interval.
+
+Hover, tap or use the arrow keys on the chart to inspect values. **Detail** offers moving averages of 5, 11 or 25 points. The means and mean absolute difference always use the individual matched values. **Print / Save PDF** opens the browser print dialog with a landscape A4 chart.
 
 ## Play through MIDI out
 
@@ -184,6 +207,8 @@ Canvas visualizations
 - `index.html` — interface
 - `styles.css` — visual design
 - `app.js` — MIDI capture, controls, storage and exports
+- `gain-curves.js` and `gain-curves.css` — time-dependent gain editor
+- `compare.js` and `compare.css` — two-take charts and print layout
 - `variations.mjs` — gain sampling, grid combinations, blind test draws and timeline control values
 - `blind-test.js` — test setup, lettered listening buttons and identity reveal
 - `variation-grid.js` and `variation-grid.css` — synthetic variations, previews and audition controls
