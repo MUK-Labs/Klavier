@@ -14,6 +14,20 @@ let cursor = null;
 // Keep scales stable when comparing the original with compressed variations.
 const ranges = new Map();
 const field = lane => rates ? lane.key + "_rate" : lane.key;
+let playheadX;
+let playbackFrame = null;
+
+// Move a separate line so playback never redraws thousands of MIDI marks per frame.
+export function setPlayhead(ms) {
+  const head = $("playhead");
+  head.hidden = ms == null;
+  if (!head.hidden) head.style.transform = `translateX(${playheadX(ms)}px)`;
+  const frame = ms == null ? null : analysis.frames[Math.floor(ms / analysis.analysis.step_ms)];
+  if (playbackFrame !== frame) {
+    playbackFrame = frame;
+    if (cursor == null) updateReadouts(analysis.frames, frame);
+  }
+}
 
 function setupCanvas(canvas) {
   const dpr = window.devicePixelRatio || 1;
@@ -112,10 +126,12 @@ function drawTimeline() {
   const laneHeight = (bottom - top) / lanes.length;
   const end = Math.max(1000, analysis?.summary.duration_ms || 0);
   const x = t => left + t / end * (right - left);
+  const offset = $("timeline").offsetLeft;
+  playheadX = t => offset + x(Math.min(t, end));
   const step = analysis?.analysis.step_ms || 200;
   const selected = cursor == null || cursor < left || cursor > right ? null :
     frames[Math.min(Math.floor(end / step), Math.round((cursor - left) / (right - left) * end / step))];
-  updateReadouts(frames, selected);
+  updateReadouts(frames, selected || playbackFrame);
   const muted = css("--muted");
   ctx.font = "11px system-ui";
   ctx.textBaseline = "middle";

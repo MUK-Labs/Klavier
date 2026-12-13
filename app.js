@@ -1,13 +1,17 @@
-import { drawAll, lanes } from "./timeline.js";
-import { midiFile } from "./midi.mjs";
+import { drawAll, lanes, setPlayhead } from "./timeline.js";
+import { isChannelMessage, midiFile } from "./midi.mjs";
+import { MidiPlayer } from "./playback.mjs";
 
 const $ = (id) => document.getElementById(id);
 
 const MIDI_PREF_KEY = "epl-midi-input-v1";
+const OUTPUT_PREF_KEY = "epl-midi-output-v1";
 
 const state = {
   midiAccess: null,
   input: null,
+  output: null,
+  sessionReady: false,
   recording: false,
   startPerf: 0,
   events: [],
@@ -22,6 +26,13 @@ const state = {
   sessionCreatedAt: null,
   autoSavePending: false,
 };
+
+const player = new MidiPlayer(message => {
+  cancelAnimationFrame(state.animationFrame);
+  setPlayhead(null);
+  updateClock();
+  updateTransport(message);
+});
 
 const settings = {
   get windowMs() { return Number($("windowRange").value); },
@@ -71,8 +82,10 @@ function createControls() {
     };
   }
   $("controls").oninput = controlsChanged;
-  $("resetControls").onclick = () => { restoreControls(); scheduleAnalysis(); };
-  $("bypass").onchange = scheduleAnalysis;
+  $("resetControls").onclick = () => { restoreControls(); controlsChanged(); };
+  $("bypass").onchange = () => chooseSource($("bypass").checked);
+  $("originalSource").onclick = () => { if (!settings.bypass) chooseSource(true); };
+  $("variationSource").onclick = () => { if (settings.bypass) chooseSource(false); };
   restoreControls();
 }
 
@@ -85,7 +98,16 @@ function restoreControls(saved = {}) {
   updateControls();
 }
 
+function chooseSource(original) {
+  if ($("bypass").disabled) return;
+  player.stop("Source changed. Press Play to start again.");
+  $("bypass").checked = original;
+  updateControls();
+  scheduleAnalysis();
+}
+
 function controlsChanged() {
+  player.stop("Variation changed. Press Play to start again.");
   $("bypass").checked = false;
   updateControls();
   scheduleAnalysis();
@@ -94,6 +116,10 @@ function controlsChanged() {
 function updateControls() {
   const controls = settings.controls;
   $("bypass").disabled = !Object.values(controls).some(c => c.gain !== 1);
+  const original = $("bypass").disabled || settings.bypass;
+  $("originalSource").setAttribute("aria-pressed", String(original));
+  $("variationSource").setAttribute("aria-pressed", String(!original));
+  $("variationSource").disabled = $("bypass").disabled;
   for (const { key } of lanes) {
     const text = controls[key].gain.toFixed(2) + "×";
     $(key + "Value").value = text;
@@ -110,7 +136,9 @@ function updateControls() {
 }
 
 function setSessionActions(enabled) {
+  state.sessionReady = enabled;
   for (const id of ["saveButton", "exportJson", "exportCsv", "exportMidi"]) $(id).disabled = !enabled;
+  updateTransport();
 }
 
 const worker = new Worker("./pyworker.mjs", { type: "module" });
@@ -148,7 +176,32 @@ worker.onerror = (error) => {
 };
 
 function updateRecordAvailability() {
-  $("recordButton").disabled = !(state.workerReady && state.input);
+  $("recordButton").disabled = !state.recording && (player.playing || !(state.workerReady && state.input));
+}
+
+// MIDI export and the external instrument always use the same analyzed take.
+function currentEvents() {
+  return state.analysis?.edited_events ?? state.events;
+}
+
+function updateTransport(message) {
+  const playable = state.sessionReady && !state.recording && currentEvents().some(isChannelMessage);
+  $("playButton").disabled = !state.output || !playable || player.playing;
+  $("stopButton").disabled = !player.playing;
+  $("outputStatus").classList.toggle("playing", player.playing);
+  if (!message && state.output && !player.playing) message = outputHint();
+  if (message && $("outputStatus").textContent !== message) $("outputStatus").textContent = message;
+  updateRecordAvailability();
+}
+
+function playPerformance() {
+  if ($("playButton").disabled) return;
+  const take = state.analysis?.edited_events ? "variation" : "original";
+  player.play(state.output, currentEvents());
+  if (player.playing) {
+    updateTransport(`Playing ${take}`);
+    tickClock();
+  }
 }
 
 function getSavedMidiPreference() {
@@ -161,11 +214,13 @@ function getSavedMidiPreference() {
 
 function saveMidiPreference(input) {
   if (!input) return;
-  localStorage.setItem(MIDI_PREF_KEY, JSON.stringify({
-    id: input.id,
-    name: input.name || "",
-    manufacturer: input.manufacturer || "",
-  }));
+  try {
+    localStorage.setItem(MIDI_PREF_KEY, JSON.stringify({
+      id: input.id,
+      name: input.name || "",
+      manufacturer: input.manufacturer || "",
+    }));
+  } catch { /* MIDI I/O still works without local storage. */ }
 }
 
 async function connectMidi({ quiet = false } = {}) {
@@ -174,10 +229,13 @@ async function connectMidi({ quiet = false } = {}) {
     return;
   }
   try {
-    state.midiAccess = await navigator.requestMIDIAccess({ sysex: false });
-    state.midiAccess.onstatechange = refreshMidiInputs;
+    state.midiAccess ??= await navigator.requestMIDIAccess({ sysex: false });
+    state.midiAccess.onstatechange = ({ port } = {}) => {
+      if (port?.type !== "output") refreshMidiInputs();
+      if (port?.type !== "input") refreshMidiOutputs();
+    };
     refreshMidiInputs();
-    if (!state.input && !quiet) $("midiStatus").textContent = "MIDI access granted";
+    refreshMidiOutputs();
   } catch (error) {
     if (!quiet) $("midiStatus").textContent = `MIDI access failed: ${error.message}`;
   }
@@ -198,12 +256,13 @@ async function restoreMidiIfPermitted() {
 
 function refreshMidiInputs() {
   const select = $("midiInput");
-  const inputs = [...state.midiAccess.inputs.values()];
+  const inputs = [...(state.midiAccess.inputs?.values() || [])];
   select.innerHTML = "";
   if (!inputs.length) {
     select.innerHTML = '<option value="">No MIDI inputs</option>';
     select.disabled = true;
     detachInput();
+    $("midiStatus").textContent = "No input connected";
     return;
   }
   select.disabled = false;
@@ -221,7 +280,44 @@ function refreshMidiInputs() {
     inputs.find(i => i.name === saved.name)
   );
   select.value = stillPresent ? state.input.id : (restored?.id || inputs[0].id);
-  attachInput(select.value);
+  if (state.input !== state.midiAccess.inputs.get(select.value)) attachInput(select.value);
+}
+
+function refreshMidiOutputs() {
+  const select = $("midiOutput");
+  const outputs = [...(state.midiAccess.outputs?.values() || [])].filter(p => p.state !== "disconnected");
+  const previous = state.output;
+  let id = previous?.id;
+  // Only restore an explicitly selected port. Never route a piano take to
+  // another device just because it happened to be first on the system.
+  try { id ??= localStorage.getItem(OUTPUT_PREF_KEY); } catch { /* storage unavailable */ }
+  select.replaceChildren(new Option(outputs.length ? "Choose an output" : "No MIDI outputs", ""));
+  for (const port of outputs) select.add(new Option(port.name || `MIDI output ${port.id}`, port.id));
+  select.disabled = !outputs.length;
+  state.output = outputs.find(port => port.id === id) || null;
+  select.value = state.output?.id || "";
+  if (previous && state.output !== previous) {
+    const message = "MIDI output disconnected.";
+    if (player.playing) player.stop(message);
+    else updateTransport(message);
+  } else if (!player.playing) {
+    updateTransport(outputHint());
+  }
+}
+
+function outputHint() {
+  if (!state.output) return $("midiOutput").disabled ? "Connect a MIDI output device." : "Select a destination for playback.";
+  if (state.recording) return "Stop recording to play this take.";
+  if (!state.events.length) return "Load or record a performance.";
+  if (!state.sessionReady) return "Preparing playback…";
+  return currentEvents().some(isChannelMessage) ? "Ready for playback" : "No MIDI channel messages in this take.";
+}
+
+function chooseOutput(id) {
+  player.stop();
+  state.output = state.midiAccess.outputs.get(id) || null;
+  try { localStorage.setItem(OUTPUT_PREF_KEY, id); } catch { /* selection still works */ }
+  updateTransport(outputHint());
 }
 
 function detachInput() {
@@ -236,7 +332,7 @@ function attachInput(id) {
   if (state.input) {
     state.input.onmidimessage = onMidiMessage;
     saveMidiPreference(state.input);
-    $("midiStatus").textContent = `${state.input.name || "MIDI connected"} · remembered`;
+    $("midiStatus").textContent = "Connected";
   }
   updateRecordAvailability();
 }
@@ -251,6 +347,7 @@ function onMidiMessage(event) {
 function startRecording() {
   clearSession(true);
   state.recording = true;
+  updateTransport();
   state.currentSessionId = crypto.randomUUID();
   state.sessionCreatedAt = new Date().toISOString();
   state.startPerf = performance.now();
@@ -269,6 +366,7 @@ function stopRecording() {
   cancelAnimationFrame(state.animationFrame);
   updateClock();
   state.autoSavePending = state.events.length > 0;
+  updateTransport();
   requestAnalysis();
 }
 
@@ -278,12 +376,14 @@ function toggleRecording() {
 
 function tickClock() {
   updateClock();
-  if (state.recording) state.animationFrame = requestAnimationFrame(tickClock);
+  if (player.playing) setPlayhead(player.positionMs);
+  if (state.recording || player.playing) state.animationFrame = requestAnimationFrame(tickClock);
 }
 
 function updateClock() {
-  const ms = state.recording ? performance.now() - state.startPerf : (state.analysis?.summary?.duration_ms || 0);
-  const total = ms / 1000;
+  const ms = player.playing ? player.positionMs :
+    state.recording ? performance.now() - state.startPerf : (state.analysis?.summary?.duration_ms || 0);
+  const total = Math.round(ms / 100) / 10;
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   $("clock").textContent = `${String(mins).padStart(2, "0")}:${secs.toFixed(1).padStart(4, "0")}`;
@@ -315,6 +415,7 @@ function requestAnalysis() {
 }
 
 function clearSession(keepControls = false) {
+  player.stop();
   if (state.recording) stopRecording();
   // Switching takes can invalidate a pending final analysis. Save the raw
   // take and settings now and let loadSession rebuild it when reopened.
@@ -501,20 +602,22 @@ function updateFullscreenButton() {
 
 $("connectMidi").onclick = () => connectMidi();
 $("midiInput").onchange = (e) => attachInput(e.target.value);
+$("midiOutput").onchange = (e) => chooseOutput(e.target.value);
+$("playButton").onclick = playPerformance;
+$("stopButton").onclick = () => player.stop();
+window.addEventListener("pagehide", () => player.stop());
 $("recordButton").onclick = toggleRecording;
 $("demoButton").onclick = makeDemo;
 $("clearButton").onclick = () => clearSession();
 $("saveButton").onclick = () => saveSession(false);
-$("exportMidi").onclick = () => {
-  const events = state.analysis.edited_events || state.events;
-  download("expressive-performance.mid", midiFile(events), "audio/midi");
-};
+$("exportMidi").onclick = () => download("expressive-performance.mid", midiFile(currentEvents()), "audio/midi");
 $("exportJson").onclick = exportJson;
 $("exportCsv").onclick = exportCsv;
 $("windowRange").oninput = () => { updateWindowLabel(); scheduleAnalysis(); };
 $("fullscreenButton").onclick = toggleFullscreen;
 document.addEventListener("fullscreenchange", updateFullscreenButton);
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") player.stop();
   if (event.key.toLowerCase() === "f" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
     event.preventDefault();
     toggleFullscreen();

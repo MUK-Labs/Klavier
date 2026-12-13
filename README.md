@@ -5,6 +5,7 @@ A static, local-first web application for live MIDI visualization aimed at expre
 ## v0.2 features
 
 - Web MIDI input selection and live recording
+- MIDI out for original and edited takes on an external instrument
 - Python feature extraction in the browser through **Pyodide** and a Web Worker
 - Raw MIDI preservation
 - Time-varying descriptors:
@@ -43,6 +44,18 @@ Clear a length or density axis to restore its automatic value. Pace applies firs
 **Show original** temporarily bypasses the edits. **Reset all** restores the four axes and sliders. **Save now** keeps the controls with the original recording. Older sessions acquire the new measurements when reopened.
 
 **Export MIDI** writes the displayed performance as a single-track MIDI file with half-millisecond resolution. It includes channel messages and closes any held notes at the end. Use **Export JSON** for the complete original event stream, the settings and the analysis, including `edited_events` when edits are active. **Export CSV** includes all four signed rates alongside the descriptor values.
+
+## Play through MIDI out
+
+1. Connect the piano or its MIDI interface to the computer. Choose **Connect MIDI** and allow access in the browser.
+2. Under **MIDI out**, select the port connected to the instrument. Playback works with no MIDI input attached. The app remembers the selected output ID and waits for you to press **Play**.
+3. Record a take, reopen a session or choose **Demo performance**. Move a variation slider away from 1× to enable **Variation**.
+4. Choose **Original** or **Variation**, then **Play**. The source buttons and **Show original** stay in sync. The timeline, MIDI output and MIDI export use the same take.
+5. Press **Stop** or **Esc** to end playback. Switching versions or outputs, changing an edit or loading another take stops playback. Press **Play** again to start from the beginning.
+
+The app preserves the recorded channels, velocities, controllers, pedal messages and timing of the selected version. Configure the receiving instrument to listen on the recorded channels. System messages such as MIDI clock and active sensing are excluded. Recording and playback are mutually exclusive, and incoming MIDI is never forwarded live.
+
+Keep the tab active during playback. The app schedules up to 20 ms ahead. If the browser falls too far behind, playback stops to avoid sending missed notes in a burst. On stop, the app releases held notes and pedals and sends All Notes Off on the channels it used. Stop before unplugging the instrument, since a disconnected port can no longer receive releases.
 
 ## Why the terminology is cautious
 
@@ -124,17 +137,18 @@ Canvas visualizations
 - `styles.css` — visual design
 - `app.js` — MIDI capture, controls, storage and exports
 - `timeline.js` — timeline and Worm rendering
-- `midi.mjs` — Standard MIDI File encoding
+- `midi.mjs` — MIDI channel messages, held notes and Standard MIDI File encoding
+- `playback.mjs` — timestamped Web MIDI output and transport cleanup
 - `pyworker.mjs` — Pyodide Web Worker
 - `analyzer.py` — non-destructive MIDI edits and Python feature extraction
 
 ## Tests
 
-Run the analyzer and MIDI export tests from the project root.
+Run the analyzer, MIDI playback and export tests from the project root. Playback tests use a simulated clock and port.
 
 ```bash
 python3 -B -m unittest discover -s tests
-node --test tests/midi.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## License

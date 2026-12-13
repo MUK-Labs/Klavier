@@ -23,19 +23,39 @@
   </header>
 
   <main>
-    <section class="toolbar card">
-      <div class="control-group device-group">
-        <button id="connectMidi" class="primary">Connect MIDI</button>
-        <select id="midiInput" disabled aria-label="MIDI input">
-          <option>No MIDI inputs</option>
-        </select>
-        <span id="midiStatus" class="muted">Not connected</span>
+    <section class="toolbar card" aria-label="MIDI devices and transport">
+      <div class="transport-row">
+        <div class="control-group device-group">
+          <button id="connectMidi" class="primary">Connect MIDI</button>
+          <label for="midiInput">MIDI in</label>
+          <select id="midiInput" disabled aria-label="MIDI input">
+            <option>No MIDI inputs</option>
+          </select>
+          <span id="midiStatus" class="muted">Not connected</span>
+        </div>
+        <div class="control-group record-group">
+          <button id="recordButton" class="record" disabled>● Record</button>
+          <button id="demoButton">Demo performance</button>
+          <button id="clearButton">Clear</button>
+          <span id="clock">00:00.0</span>
+        </div>
       </div>
-      <div class="control-group record-group">
-        <button id="recordButton" class="record" disabled>● Record</button>
-        <button id="demoButton">Demo performance</button>
-        <button id="clearButton">Clear</button>
-        <span id="clock">00:00.0</span>
+      <div class="transport-row">
+        <div class="control-group device-group">
+          <label for="midiOutput">MIDI out</label>
+          <select id="midiOutput" disabled aria-label="MIDI output">
+            <option value="">Choose an output</option>
+          </select>
+          <span id="outputStatus" class="muted" role="status">Connect MIDI to list outputs.</span>
+        </div>
+        <div class="control-group playback-group">
+          <div class="segmented" role="group" aria-label="Timeline and playback source">
+            <button id="originalSource" aria-pressed="true">Original</button>
+            <button id="variationSource" aria-pressed="false" disabled>Variation</button>
+          </div>
+          <button id="playButton" disabled>▶ Play</button>
+          <button id="stopButton" disabled title="Stop MIDI playback (Esc)">■ Stop</button>
+        </div>
       </div>
     </section>
 
@@ -66,6 +86,7 @@
             <div class="density">Density<strong id="liveDensity">—</strong><small>notes/s</small></div>
           </div>
           <canvas id="timeline" aria-label="Four MIDI measurements over time" aria-describedby="viewNote"></canvas>
+          <span id="playhead" aria-hidden="true" hidden></span>
         </div>
         <p id="viewNote" class="view-note"></p>
       </article>
