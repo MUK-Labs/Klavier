@@ -6,7 +6,7 @@ import struct
 import unittest
 import zipfile
 
-from score import read_score
+from score import _midi, read_score
 
 
 def midi(*tracks, ppq=96):
@@ -74,6 +74,20 @@ class ScoreTests(unittest.TestCase):
           </score-timewise>""")
         self.assertEqual([(n["q"], n["pitch"]) for n in score["notes"]], [(0, 60), (4, 62)])
 
+    def test_ties_can_change_voices_in_either_xml_order(self):
+        score = read_score(b"""<score-partwise><part><measure>
+          <forward><duration>1</duration></forward>
+          <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><tie type="stop"/><tie type="start"/></note>
+          <backup><duration>2</duration></backup>
+          <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>2</voice><tie type="start"/></note>
+          </measure><measure>
+          <note><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration>
+            <voice>2</voice><tie type="stop"/></note>
+          </measure></part></score-partwise>""")
+        self.assertEqual([(n["q"], n["duration"], n["voice"]) for n in score["notes"]], [(0, 4, "2")])
+
     def test_midi_voices_running_status_fifo_and_tempo(self):
         track = bytes.fromhex("00 ff5103 0f4240 00 b0 40 7f 00 c0 01 00 90 3c 60 30 3c 48 "
                               "60 3c 00 30 80 3c 00 00 f0 02 01 f7 00 ff2f00")
@@ -89,6 +103,23 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual([(n["pitch"], n["bar"], n["beat"]) for n in score["notes"]],
                          [(48, 0, 1), (72, 0, 1), (69, 1, 2)])
         self.assertEqual(score["notes"][0]["duration"], 3)
+
+    def test_performance_merges_tempo_map_running_status_channels_and_final_rest(self):
+        tempo = bytes.fromhex("60 ff5103 0f4240 8140 ff2f00")
+        notes = bytes.fromhex("00 92 3c 60 60 40 56 60 3c 00 00 40 00 00 ff2f00")
+        pedal = bytes.fromhex("30 b2 40 7f 60 40 00 00 ff2f00")
+        result = _midi(midi(tempo, notes, pedal), performance=True)
+        self.assertEqual([e["t"] for e in result["events"]], [0, 250, 500, 1000, 1500, 1500])
+        self.assertEqual(result["events"][2]["data"], [0x92, 0x40, 0x56])
+        self.assertEqual(result["events"][3]["data"], [0xb2, 64, 0])
+        self.assertEqual(result["settings"]["tailMs"], 1000)
+
+    def test_performance_omits_system_exclusive_and_rejects_bad_tempo(self):
+        track = bytes.fromhex("00 c1 05 00 f0 02 01 f7 00 ff2f00")
+        result = _midi(midi(track), performance=True)
+        self.assertEqual(result["events"], [{"t": 0, "data": [193, 5]}])
+        with self.assertRaises(ValueError):
+            _midi(midi(bytes.fromhex("00 ff5103 000000 00 ff2f00")), performance=True)
 
     def test_rejects_malformed_unsupported_or_empty_inputs(self):
         for data in [b"PKbad", b"MThd", b"<score-partwise/>", b"<wrong/>", b"<invalid",

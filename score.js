@@ -65,7 +65,10 @@ export class ScorePanel {
     this.importName = name;
     try {
       const bytes = await scoreBytes(await getFile());
-      if (id === this.importId) this.worker.postMessage({ type: "score", id, bytes }, [bytes.buffer]);
+      if (id === this.importId) {
+        this.importSource = bytes;
+        this.worker.postMessage({ type: "score", id, bytes });
+      }
     } catch (error) {
       if (id === this.importId) this.message(error.message, true);
     }
@@ -74,8 +77,10 @@ export class ScorePanel {
   receive({ type, id, result, error }) {
     if (type === "score") {
       if (id !== this.importId) return;
+      const source = this.importSource;
+      this.importSource = null;
       if (error) return this.message(error, true);
-      this.attach({ score: { ...result, name: this.importName }, first: 0, last: result.bars.length - 1 });
+      this.attach({ score: { ...result, name: this.importName, source }, first: 0, last: result.bars.length - 1 });
     } else if (id === this.alignId) {
       if (error) {
         this.message(error, true);
@@ -107,6 +112,7 @@ export class ScorePanel {
 
   attach(reference) {
     this.importId++;
+    this.importSource = null;
     this.alignId++;
     this.reference = reference;
     this.setPositions(null);

@@ -16,11 +16,11 @@
   </style>
   <script>
     // Keep the static Pages release together, including nested module imports.
-    const release = "0.4.0";
+    const release = "0.5.1";
     const pageUrl = new URL(location.href);
     const retry = pageUrl.searchParams.has("retry");
     const assetQuery = "?v=" + release + (retry ? "&retry=" + Date.now() : "");
-    const styles = ["styles", "variation-grid", "compare", "gain-curves", "score"];
+    const styles = ["styles", "variation-grid", "compare", "gain-curves", "score", "datasets"];
     const stylesReady = Promise.all(styles.map(name => new Promise(resolve => {
       const link = document.createElement("link");
       link.rel = "stylesheet";
@@ -34,7 +34,7 @@
 
     const modules = ["app.js", "timeline.js", "selection.js", "variation-grid.js", "blind-test.js",
       "compare.js", "gain-curves.js", "score.js", "alignment.mjs", "midi.mjs", "playback.mjs",
-      "passage.mjs", "variations.mjs", "takes.js", "take-data.mjs"];
+      "passage.mjs", "variations.mjs", "takes.js", "take-data.mjs", "dataset.mjs", "datasets.js"];
     const map = document.createElement("script");
     map.type = "importmap";
     map.textContent = JSON.stringify({
@@ -100,6 +100,12 @@
             </select>
           </label>
           <button id="recordButton" class="record" title="Arm recording" disabled>● Record</button>
+          <button id="datasetsButton" aria-haspopup="dialog">
+            <svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+              <path d="M1 12V2a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1ZM1 5h14"/>
+            </svg>
+            Datasets
+          </button>
           <button id="demoButton">Demo performance</button>
           <button id="clearButton">Clear</button>
           <span id="clock">00:00.0</span>
@@ -128,6 +134,78 @@
         </div>
       </div>
     </section>
+
+    <section class="card" id="datasetBar" hidden aria-label="Open dataset">
+      <div class="dataset-summary">
+        <strong id="datasetName"></strong>
+        <small id="datasetSource"></small>
+      </div>
+      <select id="datasetTake" aria-label="Dataset take"></select>
+      <div class="button-row">
+        <button id="datasetShare" hidden>Share link</button>
+        <button id="datasetClose">Close dataset</button>
+      </div>
+    </section>
+
+    <dialog class="card" id="datasets" aria-labelledby="datasetsHeading">
+      <div class="card-heading">
+        <h2 id="datasetsHeading">Datasets</h2>
+        <button id="datasetsDone" aria-label="Close datasets">×</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Dataset actions">
+        <button id="openMode" aria-pressed="true" aria-controls="datasetOpen">Open</button>
+        <button id="exportMode" aria-pressed="false" aria-controls="datasetExport">Export</button>
+        <button id="shareMode" aria-pressed="false" aria-controls="datasetLink" hidden>Share link</button>
+      </div>
+      <div id="datasetOpen">
+        <div id="datasetDrop">
+          <strong>Drop a .klavier file here</strong>
+          <p>Your browser opens local files without uploading them.</p>
+          <div class="button-row">
+            <button id="openDataset" class="primary">Open dataset</button>
+            <button id="openMidi">Import MIDI / JSON</button>
+          </div>
+          <input type="file" id="datasetFile" accept=".klavier" hidden/>
+          <input type="file" id="performanceFiles" accept=".mid,.midi,.json" multiple hidden/>
+        </div>
+        <form id="datasetRemote">
+          <label for="datasetURL">Direct dataset URL</label>
+          <div class="button-row">
+            <input id="datasetURL" type="url" autocomplete="off" spellcheck="false" placeholder="https://…/study.klavier" required/>
+            <button>Open from URL</button>
+          </div>
+        </form>
+        <p>Use an HTTPS download link that allows browser access without signing in. The host receives a request without cookies. Maximum 32 MiB.</p>
+        <p>Opening a dataset replaces the timeline. Edits stay in this tab until you save a local copy or export a new file.</p>
+      </div>
+      <form id="datasetExport" hidden>
+        <div class="dataset-fields">
+          <label>Dataset title<input id="datasetTitle" required maxlength="500" /></label>
+          <label>Version<input id="datasetVersion" required maxlength="80" /></label>
+        </div>
+        <label>Description (optional)<textarea id="datasetDescription" rows="2" maxlength="4000"></textarea></label>
+        <div class="card-heading">
+          <strong>Include takes</strong>
+          <div class="button-row">
+            <button type="button" id="datasetAll">All</button>
+            <button type="button" id="datasetNone">None</button>
+          </div>
+        </div>
+        <div id="datasetChoices"></div>
+        <label id="datasetScoreOption" hidden>
+          <input type="checkbox" id="datasetUseScore"/>
+          <span id="datasetScoreLabel"></span>
+        </label>
+        <p>Includes original MIDI, settings, alignments and attached scores. Check names and score metadata before sharing. The ZIP file is unencrypted.</p>
+        <button class="primary" id="exportDataset" disabled>Export dataset</button>
+      </form>
+      <div id="datasetLink" hidden>
+        <label>Klavier link<input id="researchLink" readonly spellcheck="false" /></label>
+        <p>This opens the original hosted version at the selected take. Local edits are excluded. Anyone who receives this link also receives the full download URL, including any access token.</p>
+        <button class="primary" id="copyDatasetLink">Copy link</button>
+      </div>
+      <p id="datasetMessage" role="status" hidden></p>
+    </dialog>
 
     <section id="compareView" hidden aria-label="Compare performances">
       <div class="segmented" id="compareModes" role="group" aria-label="Comparison mode">
@@ -565,6 +643,7 @@
       await import("./app.js");
       if (!document.getElementById("velocityGain")) throw Error("App did not initialize");
       if (retry) {
+        const pageUrl = new URL(location.href);
         pageUrl.searchParams.delete("retry");
         history.replaceState(null, "", pageUrl);
       }

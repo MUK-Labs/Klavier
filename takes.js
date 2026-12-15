@@ -1,6 +1,6 @@
 import { pitchName } from "./alignment.mjs";
 import { demoScore, scoreBytes } from "./score.js";
-import { sameScore, takeSummary, profile, takeCsv } from "./take-data.mjs";
+import { sameScore, savedPairs, takeSummary, profile, takeCsv } from "./take-data.mjs";
 
 const $ = id => document.getElementById(id);
 const format = value => value == null ? "—" : String(+value.toFixed(2));
@@ -210,8 +210,10 @@ export class TakeComparison {
   request() {
     const { selected, completed, first, last } = this.run;
     const next = selected[completed.length];
+    const reference = next.current ? this.timeline : next.reference;
     $("takeStatus").textContent = "Aligning take " + (completed.length + 1) + " of " + selected.length + "…";
     this.worker.postMessage({ type: "take", id: ++this.id, first, last,
+      pairs: savedPairs(reference, this.score, first, last),
       notes: this.score.notes, events: next.events });
   }
 

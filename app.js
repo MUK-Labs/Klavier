@@ -7,6 +7,7 @@ import { VariationGrid } from "./variation-grid.js";
 import { Comparison } from "./compare.js";
 import { GainCurves } from "./gain-curves.js";
 import { ScorePanel } from "./score.js";
+import { Datasets } from "./datasets.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -240,7 +241,21 @@ const scores = new ScorePanel(worker, download, () => {
   updateControls();
   scheduleAnalysis();
 });
-const comparison = new Comparison(worker, getSessions, (multiple = false) => [
+const datasets = new Datasets(worker, {
+  available: () => !state.recording && !state.armed && !$("blindDialog").open,
+  stop: stopPlayback, timeline: showTimeline, clear: clearSession, download,
+  comparing: () => comparison.active,
+  current: () => state.events.length ? {
+    id: state.currentSessionId, title: $("sessionTitle").value.trim() || "Untitled performance",
+    events: state.events, settings: { ...settings }, scoreReference: scores.reference,
+  } : null,
+  saved: getSessions,
+  load: take => loadSession(take, true),
+});
+const comparison = new Comparison(worker, async () => {
+  if (datasets.index >= 0) return datasets.comparisonTakes();
+  return getSessions();
+}, (multiple = false) => [
   { id: "example-a", name: "Example · Take A", events: demoEvents(), demo: true },
   { id: "example-b", name: "Example · Take B", events: demoEvents("B"), demo: true },
   ...(multiple ? [{ id: "example-c", name: "Example · Take C", events: demoEvents("C"), demo: true }] : []),
@@ -296,7 +311,8 @@ $("compareTab").onclick = () => {
   stopPlayback();
   // The original is available while score timing or a variation is recalculating.
   comparison.open(state.events.length ? {
-    id: state.currentSessionId, name: $("sessionTitle").value + " · Timeline",
+    id: datasets.index >= 0 ? datasets.id + "-" + datasets.index : state.currentSessionId,
+    name: $("sessionTitle").value + " · Timeline",
     events: state.events, tailMs: state.tailMs, edited: state.sessionReady ? state.analysis.edited_events : null,
   } : null, scores.reference);
 };
@@ -310,6 +326,7 @@ $("gridTab").onclick = () => {
 };
 
 worker.onmessage = (e) => {
+  if (e.data.type === "dataset") return datasets.receive(e.data);
   if (e.data.type === "take" || e.data.type === "takeScore") return comparison.takes.receive(e.data);
   if (e.data.type === "score" || e.data.type === "align") return scores.receive(e.data);
   if (e.data.type === "compare") return comparison.receive(e.data);
@@ -340,18 +357,21 @@ worker.onmessage = (e) => {
       saveSession(true);
     }
   } else if (e.data.type === "error") {
+    if (!state.workerReady) datasets.fail("Python could not start. Check your connection and reload.");
     state.analysisBusy = false;
     $("pythonStatus").textContent = e.data.error;
     console.error(e.data.error);
   }
 };
 worker.onerror = (error) => {
+  datasets.fail("Python worker error. Reload the page and try again.");
   $("pythonStatus").textContent = "Python worker error";
   console.error(error);
 };
 
 function updateRecordAvailability() {
-  for (const id of ["importScore", "demoScore", "alignScore", "removeScore"]) {
+  for (const id of ["importScore", "demoScore", "alignScore", "removeScore", "datasetsButton",
+    "datasetTake", "datasetClose", "datasetShare"]) {
     $(id).disabled = state.recording || state.armed;
   }
   $("compareTab").disabled = state.recording || state.armed;
@@ -690,6 +710,10 @@ function clearSession(keepControls = false, demo = false) {
   // Switching takes can invalidate a pending final analysis. Save the raw
   // take and settings now and let loadSession rebuild it when reopened.
   if (state.autoSavePending) saveSession(true, null);
+  datasets.leave();
+  if ($("midiStatus").textContent === "Session saved locally") {
+    $("midiStatus").textContent = state.input ? "Connected" : "No input connected";
+  }
   scores.reset(keepControls, demo);
   clearTimeout(scheduleTimer);
   scheduleTimer = null;
@@ -768,14 +792,26 @@ async function saveSession(silent = false, analysis = state.analysis) {
     formatVersion: 3,
   };
   state.currentSessionId = session.id;
+  $("saveButton").textContent = "Save now";
   state.sessionCreatedAt = session.createdAt;
-  const db = await openDb();
-  const tx = db.transaction(STORE, "readwrite");
-  tx.objectStore(STORE).put(session);
-  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
-  db.close();
+  let db;
+  try {
+    db = await openDb();
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).put(session);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } catch {
+    if (state.currentSessionId === session.id && datasets.index >= 0) {
+      $("saveButton").textContent = "Save local copy";
+    }
+    $("midiStatus").textContent = "Local save failed. Export a file to keep your take.";
+    return;
+  } finally { db?.close(); }
   await refreshSessions();
-  if (!silent) $("midiStatus").textContent = "Session saved locally";
+  if (!silent && state.currentSessionId === session.id) $("midiStatus").textContent = "Session saved locally";
 }
 
 async function getSessions() {
@@ -809,8 +845,8 @@ async function refreshSessions() {
   });
 }
 
-function loadSession(session) {
-  const staged = !state.events.length && scores.reference;
+function loadSession(session, imported = false) {
+  const staged = !imported && !state.events.length && scores.reference;
   clearSession();
   if (session.scoreReference || staged) scores.attach(session.scoreReference || staged);
   state.events = session.events || [];
@@ -823,10 +859,10 @@ function loadSession(session) {
   }
   state.selectionOnly = Boolean(state.selection);
   state.analysis = session.analysis || null;
-  state.currentSessionId = session.id;
-  state.sessionCreatedAt = session.createdAt;
+  state.currentSessionId = imported ? null : session.id;
+  state.sessionCreatedAt = imported ? null : session.createdAt;
   $("sessionTitle").value = session.title || "Untitled performance";
-  if (session.settings?.windowMs) $("windowRange").value = session.settings.windowMs;
+  $("windowRange").value = session.settings?.windowMs ?? 1800;
   updateWindowLabel();
   restoreControls(session.settings);
   drawAll(state.analysis);
@@ -862,7 +898,8 @@ function exportJson() {
     analysis: state.analysis,
     settings: { ...settings },
   };
-  download("expressive-performance-session.json", JSON.stringify(payload, null, 2), "application/json");
+  download("expressive-performance-session.json", JSON.stringify(payload,
+    (key, value) => value instanceof Uint8Array ? undefined : value, 2), "application/json");
 }
 
 function exportCsv() {
@@ -927,7 +964,7 @@ document.addEventListener("click", event => {
   if (event.detail && event.target.matches('input[type="checkbox"]')) event.target.blur();
 });
 document.addEventListener("keydown", (event) => {
-  if ($("blindDialog").open) return;
+  if ($("blindDialog").open || $("datasets").open) return;
   if (comparison.active && event.key.toLowerCase() !== "f") return;
   if (event.key === "Escape") {
     stopPlayback();
@@ -954,7 +991,8 @@ document.addEventListener("keydown", (event) => {
 setupSelection(changeSelection);
 createControls();
 updateWindowLabel();
-refreshSessions();
+refreshSessions().catch(() => { $("sessionList").textContent = "Saved sessions unavailable in this browser."; });
+datasets.fromLink();
 restoreMidiIfPermitted();
 
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});

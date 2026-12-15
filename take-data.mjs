@@ -9,6 +9,13 @@ export function sameScore(a, b) {
     }));
 }
 
+// Preserve the reviewed occurrence of a repeated passage for the same score and range.
+export function savedPairs(reference, score, first, last) {
+  if (reference && reference.first === first && reference.last === last && sameScore(reference.score, score)) {
+    return reference.pairs;
+  }
+}
+
 export function takeSummary(name, result, noteCount, error) {
   const { points = [], fit, strikes = 0 } = result ?? {};
   const measured = points.filter(p => p.deviation_ms != null);

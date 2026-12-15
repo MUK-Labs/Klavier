@@ -1,1 +1,12 @@
 Live/*
+live/*
+
+# Keep local performance archives, recordings and reference scores out of Pages.
+*.klavier
+*.mid
+*.midi
+*.als
+*.musicxml
+*.mxl
+*.zip
+!/demo.musicxml

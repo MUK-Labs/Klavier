@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { recordedStrikes, alignScore } from "../alignment.mjs";
-import { sameScore, takeSummary, profile, takeCsv } from "../take-data.mjs";
+import { sameScore, savedPairs, takeSummary, profile, takeCsv } from "../take-data.mjs";
 
 const notes = [60, 62, 64, 62, 60].map((pitch, index) =>
   ({ index, pitch, q: index, beat: index + 1, bar: 0, duration: 1 }));
 const score = { name: "Exercise", bars: [{ number: "1", q: 0, unit: 1 }], notes };
+
+test("comparison preserves a saved restart only for the corresponding score and bar range", () => {
+  const ref = { score, first: 0, last: 0, pairs: [[0, 5], [1, 6]] };
+  assert.deepEqual(savedPairs(ref, structuredClone(score), 0, 0), ref.pairs);
+  assert.equal(savedPairs(ref, score, 0, 1), undefined);
+  assert.equal(savedPairs(ref, { ...score, notes: notes.slice(1) }, 0, 0), undefined);
+  assert.equal(savedPairs(null, score, 0, 0), undefined);
+});
 
 test("a score is identified by its music and measures, independently of the filename", () => {
   const other = structuredClone(score);

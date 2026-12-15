@@ -75,6 +75,7 @@ def _musicxml(root):
     start, unit, length = 0, 1, 4
     for number, group in _measures(root):
         extent = 0
+        segments = []
         for part, measure in group:
             cursor = 0
             previous = None
@@ -115,30 +116,43 @@ def _musicxml(root):
                     raise ValueError("A score pitch falls outside the MIDI range.")
                 q = start + previous
                 voice = el.findtext("voice", "1")
-                identity = (part, voice, key)
                 ties = {t.get("type") for t in el.findall("tie") + el.findall("notations/tied")}
-                held = tied.pop(identity, None) if "stop" in ties else None
-                if held is not None:
-                    held["duration"] = q + duration - held["q"]
-                else:
-                    held = dict(pitch=key, q=q, duration=duration, bar=len(bars), voice=voice,
-                                staff=el.findtext("staff", "1"))
-                    notes.append(held)
-                if "start" in ties:
-                    tied[identity] = held
+                segments.append((q, part, key, voice, duration, el.findtext("staff", "1"), ties))
+        # A backup can put the start of a tie after its continuation in the XML.
+        # Follow notation time and prefer the same voice for simultaneous unisons.
+        for q, part, key, voice, duration, staff, ties in sorted(segments, key=lambda x: x[0]):
+            boundary = (part, key, round(q, 8))
+            candidates = tied.get(boundary) if "stop" in ties else None
+            held = None
+            if candidates:
+                held = candidates.pop(voice, None)
+                if held is None and len(candidates) == 1:
+                    held = candidates.popitem()[1]
+                if not candidates:
+                    del tied[boundary]
+            if held is None:
+                held = dict(pitch=key, q=q, duration=duration, bar=len(bars), voice=voice, staff=staff)
+                notes.append(held)
+            else:
+                held["duration"] = q + duration - held["q"]
+            if "start" in ties:
+                tied.setdefault((part, key, round(q + duration, 8)), {})[voice] = held
         bars.append(dict(number=number or str(len(bars) + 1), q=start, unit=unit))
         start += extent or length
     return "MusicXML", bars, notes, warnings
 
 
-def _midi(data):
-    """Read SMF 0/1 on its tick grid. Tempo events affect playback, not score positions."""
+def _midi(data, performance=False):
+    """Keep written positions on the tick grid or reconstruct a performance clock."""
     _, size, kind, count, ppq = struct.unpack_from(">4sIHHH", data)
     if size < 6 or kind not in (0, 1) or not count or (kind == 0 and count != 1):
         raise ValueError("Choose a standard MIDI file of type 0 or 1.")
     if not ppq or ppq & 0x8000:
         raise ValueError("A MIDI score needs ticks per quarter note (PPQ) timing.")
     meters = {0: (4, 1)}
+    messages = []
+    tempos = {0: 500000}
+    final_tick = 0
     notes = []
     pos = 8 + size
     end = len(data)
@@ -182,7 +196,11 @@ def _midi(data):
             if status == 0xff:
                 meta = take()[0]
                 value = take(variable())
-                if meta == 0x58 and len(value) >= 2:
+                if performance and meta == 0x51:
+                    if len(value) != 3 or not int.from_bytes(value, "big"):
+                        raise ValueError("Invalid MIDI tempo.")
+                    tempos[tick] = int.from_bytes(value, "big")
+                if not performance and meta == 0x58 and len(value) >= 2:
                     if not value[0] or value[1] > 8:
                         raise ValueError("Invalid MIDI time signature.")
                     meters[q] = (value[0], 4 / (2 ** value[1]))
@@ -198,6 +216,11 @@ def _midi(data):
             values = take(1 if cmd in (12, 13) else 2)
             if max(values) >= 128:
                 raise ValueError("Invalid MIDI data.")
+            if performance:
+                messages.append((tick, [status, *values]))
+                if len(messages) > 500000:
+                    raise ValueError("Choose a performance with at most 500,000 events.")
+                continue
             if cmd not in (8, 9):
                 continue
             key, velocity = values
@@ -211,6 +234,25 @@ def _midi(data):
             elif active:
                 note = active.popleft()
                 note["duration"] = q - note["q"]
+        final_tick = max(final_tick, tick)
+
+    if performance:
+        if not messages:
+            raise ValueError("No MIDI channel messages in this performance.")
+        changes = sorted(tempos)
+        # Accumulate in integer tick × microsecond units to avoid drift.
+        elapsed = [0]
+        for a, b in zip(changes, changes[1:]):
+            elapsed.append(elapsed[-1] + (b - a) * tempos[a])
+
+        def milliseconds(tick):
+            i = bisect_right(changes, tick) - 1
+            start = changes[i]
+            return (elapsed[i] + (tick - start) * tempos[start]) / (ppq * 1000)
+
+        messages.sort(key=lambda m: m[0])
+        events = [dict(t=milliseconds(tick), data=data) for tick, data in messages]
+        return dict(events=events, settings=dict(windowMs=1800, tailMs=milliseconds(final_tick) - events[-1]["t"]))
 
     bars, changes = [], sorted(meters)
     last = max((n["q"] for n in notes), default=0)
@@ -260,3 +302,10 @@ def read_score(data):
 
 def import_score(buffer):
     return json.dumps(read_score(bytes(buffer.to_py())), separators=(",", ":"), allow_nan=False)
+
+
+def import_performance(buffer):
+    data = bytes(buffer.to_py())
+    if not data.startswith(b"MThd") or len(data) < 14:
+        raise ValueError("Choose a standard MIDI file of type 0 or 1.")
+    return json.dumps(_midi(data, performance=True), separators=(",", ":"), allow_nan=False)

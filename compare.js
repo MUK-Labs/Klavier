@@ -130,7 +130,7 @@ export class Comparison {
     $("compareStorage").hidden = sessions !== null;
     const choices = [], edits = [];
     for (const take of sessions ?? []) {
-      const name = take.title + " · " + new Date(take.createdAt).toLocaleString();
+      const name = take.title + (take.createdAt ? " · " + new Date(take.createdAt).toLocaleString() : " · Dataset");
       const tailMs = take.settings?.tailMs ?? 0;
       choices.push({ id: take.id, name, events: take.events, tailMs, reference: take.scoreReference });
       if (take.analysis?.edited_events) {
@@ -192,7 +192,7 @@ export class Comparison {
   receive({ id, result, error }) {
     if (!this.active || id !== this.id) return;
     if (error) {
-      this.notice(error);
+      this.notice(error + " To compare performances with extra or missing notes, use Multiple takes with a shared score.");
       return;
     }
     this.data = result;

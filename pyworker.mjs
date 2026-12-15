@@ -4,6 +4,7 @@ let pyodide;
 let analyzeEvents;
 let renderCell;
 let importScore;
+let scoreReady, datasetReady;
 const assetQuery = new URL(import.meta.url).search;
 
 async function loadSource(file) {
@@ -12,6 +13,43 @@ async function loadSource(file) {
   const source = await response.text();
   if (!source.trim()) throw Error("Empty response for " + file);
   await pyodide.runPythonAsync(source);
+}
+
+function loadScore() {
+  return scoreReady ??= loadSource("./score.py").then(() => {
+    importScore = pyodide.globals.get("import_score");
+  });
+}
+
+// Keep compression, parsing and validation off the UI thread. Only validated
+// takes are returned to the application, never cached analysis or storage IDs.
+async function datasetJob({ operation, bytes, dataset, files }) {
+  const { encodeDataset, decodeDataset, validateTake, importSession } = await import("./dataset.mjs" + assetQuery);
+  if (operation === "takes") {
+    await loadScore();
+    const parse = pyodide.globals.get("import_performance");
+    try {
+      const takes = files.map(file => {
+        if (/\.json$/i.test(file.name)) return importSession(file.bytes);
+        const take = { title: file.name, ...JSON.parse(parse(file.bytes)) };
+        validateTake(take);
+        return take;
+      });
+      return { title: takes.length === 1 ? takes[0].title : "Performances", version: "1", description: "", takes };
+    } finally { parse.destroy(); }
+  }
+  await (datasetReady ??= loadSource("./dataset.py"));
+  const write = operation === "export";
+  const convert = pyodide.globals.get(write ? "write_dataset" : "read_dataset");
+  let result;
+  try {
+    result = convert(write ? encodeDataset(dataset) : bytes);
+    const value = result.toJs({ dict_converter: entries => new Map(entries) });
+    return write ? value : decodeDataset(value);
+  } finally {
+    result?.destroy();
+    convert.destroy();
+  }
 }
 
 async function initialize() {
@@ -29,19 +67,27 @@ const ready = initialize().catch((error) => {
 self.onmessage = async (event) => {
   await ready;
   const { type, id, events, settings } = event.data;
+  if (type === "dataset") {
+    try {
+      const result = await datasetJob(event.data);
+      self.postMessage({ type, id, result });
+    } catch (error) {
+      const reason = error.message.split("ValueError: ").at(-1).trim();
+      const message = reason.includes("Traceback") ? "Could not read the file. Check its format and try again." : reason;
+      self.postMessage({ type, id, error: message });
+    }
+    return;
+  }
   if (type === "score" || type === "takeScore" || type === "align" || type === "take") {
     try {
       let result;
       if (type === "score" || type === "takeScore") {
-        if (!importScore) {
-          await loadSource("./score.py");
-          importScore = pyodide.globals.get("import_score");
-        }
+        await loadScore();
         result = JSON.parse(importScore(event.data.bytes));
       } else {
         const { alignScore, recordedStrikes } = await import("./alignment.mjs" + assetQuery);
         const { notes, played, first, last } = event.data;
-        const pairs = alignScore(notes, played ?? recordedStrikes(events), first, last);
+        const pairs = event.data.pairs ?? alignScore(notes, played ?? recordedStrikes(events), first, last);
         if (type === "align") result = pairs;
         else {
           const analyzeTake = pyodide.globals.get("analyze_score_take");

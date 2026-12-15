@@ -2,8 +2,10 @@
 
 A static, local-first web application for live MIDI visualization aimed at expressive-performance pedagogy and artistic research.
 
-## v0.4 features
+## v0.5 features
 
+- Portable, versioned `.klavier` datasets with local import, export and direct URL loading
+- Import one or more MIDI performances or exported session JSON files
 - Web MIDI recording triggered by Space or the first incoming MIDI message
 - MIDI output with pause, resume and looping for a whole take or a selected passage
 - Python feature extraction in the browser through **Pyodide** and a Web Worker
@@ -29,6 +31,25 @@ A static, local-first web application for live MIDI visualization aimed at expre
 - Reopen/delete previous sessions
 - MIDI export of the selected performance, JSON export of raw data, controls and analysis, and CSV export of curves and rates
 - Demo performance for testing without a keyboard
+
+## Share a dataset
+
+**Received a .klavier file?** [Open the dataset dialog](https://muk-labs.github.io/Klavier/#open), then drag the file into the page or choose **Open dataset**. Leave the file intact. The browser reads it locally. You can share this same link with any colleague and transfer the file separately.
+
+1. Choose **Datasets → Import MIDI / JSON** to start with recordings, or use the timeline and previously saved sessions. You can also drop files onto the app. **Import score** reads a reference for alignment. Use the dataset menu for performed MIDI.
+2. Switch between takes in the dataset bar. Attach a score and check the alignment on the timeline. To reuse a reference, the export form can attach the timeline score and bar range to other checked takes without scores. Each gets its own alignment when opened.
+3. Use **Datasets → Export**. Set a title, version and optional description. Review the checked takes, titles and score metadata. The current dataset or timeline is selected by default. Other saved sessions are opt-in. **Export dataset** downloads a single unencrypted ZIP with a `.klavier` extension.
+4. Transfer the file through an approved channel. Your colleague can drop it into the app or choose **Datasets → Open dataset**. The first take opens on the timeline. **Compare** uses the dataset's recordings while a dataset take is selected. If notes differ between performances, use **Multiple takes** with a common reference score.
+
+Opening a file replaces the timeline after validation. The app keeps changes to dataset takes in this tab while you switch between them. **Save local copy** saves one take to IndexedDB under a fresh ID. **Export dataset** creates a new file. Closing or replacing a dataset or reloading the page discards unsaved edits. Keep the original file.
+
+### Open by URL
+
+Paste a direct HTTPS file URL into **Datasets → Open from URL**. After opening it, choose a take, optionally switch to **Compare**, then use **Share link → Copy link**. The link opens the hosted file, including its original settings. To share edits, export a new version and host it first.
+
+The dataset server must allow the application's origin through CORS. Requests omit cookies, credentials and referrers. A sign-in page or preview link will not work. For a restricted university drive, sign in through the provider, download the file, and open it locally. A signed download URL can grant access to anyone who receives it. Only use such links when that is appropriate. The app never uploads your takes.
+
+See the [file format and hosting guide](DATASETS.md) for URL examples, privacy details and size limits.
 
 ## Record a take
 
@@ -156,7 +177,7 @@ Open **Compare → Multiple takes → Try 3 demo takes** for an example. At note
 
 1. Choose a **Shared score** from the timeline or a saved session, or use **Import score** here. Set **From bar** and **To bar** to the passage you want to study.
 2. Select two or more original recordings and click **Analyze takes**. You can include a take recorded without a score. The current timeline is listed once, even if it is already saved. The comparison leaves sessions and their score assignments unchanged.
-3. Check **Matched**, **Unplayed** and **Extra** for each recording. The app aligns each complete take independently to the chosen bars. Strikes outside the matched passage also count as extras. For repeated material, check that the intended occurrence is matched.
+3. Check **Matched**, **Unplayed** and **Extra** for each recording. Comparison uses the take’s saved alignment when the chosen score and bar range match. A different score or range triggers a fresh alignment. Strikes outside the matched passage count as extras. For repeated material, check that the intended occurrence is matched.
 4. Choose **Timing Δ**, **Velocity** or **Key length**. Timing uses a separate best-fit tempo for each original recording, independent of timeline edits. A steady performance at another tempo can therefore have the same timing profile. Key length measures the time from press to release in milliseconds.
 5. Hover, tap or step through the score with the arrows. The table shows each take’s value for the same written note. The bold line shows the mean of available values. **IQR** summarizes the spread of the middle half of the takes at that note. A dash indicates missing data. At least two values are needed for IQR.
 
@@ -258,6 +279,8 @@ Canvas visualizations
 - `index.html` — interface
 - `styles.css` — visual design
 - `app.js` — MIDI capture, controls, storage and exports
+- `datasets.js` and `datasets.css` — dataset controls, local files and sharing
+- `dataset.mjs` and `dataset.py` — portable format, URL loading, validation and ZIP processing
 - `score.py` — MusicXML, compressed MusicXML and standard MIDI score readers
 - `alignment.mjs` — note matching and projection onto the displayed take
 - `score.js` and `score.css` — reference score controls, review table and alignment export
@@ -284,6 +307,8 @@ Run the score import, alignment, analyzer, selection, variation grid, MIDI playb
 python3 -B -m unittest discover -s tests
 node --test tests/*.test.mjs
 ```
+
+For the optional dataset browser test, install Playwright and Chromium, then run `node tests/dataset_browser.cjs`. Set `CHROME_BIN` to an existing Chromium executable if needed. This test runs two loopback servers, uses synthetic recordings, and loads the same Python runtime as the app.
 
 ## License
 

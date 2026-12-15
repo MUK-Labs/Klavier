@@ -1,0 +1,46 @@
+#datasetsButton svg { vertical-align:-1px; color:var(--accent); margin-right:3px; }
+#datasets {
+  color:var(--text); width:min(34rem, 94vw); max-height:90dvh; padding:20px;
+  box-shadow:0 20px 70px #0007; font-size:.89rem; overflow-wrap:anywhere;
+}
+#datasets::backdrop { background:#05070ad1; }
+#datasets .segmented { margin-bottom:16px; }
+#datasets .segmented button { flex:1; }
+#datasets p { color:var(--muted); font-size:.83rem; margin:10px 0; }
+#datasets label:not([hidden]) { display:grid; gap:6px; min-width:0; }
+#datasetScoreOption { grid-template-columns:auto 1fr; margin-top:12px; align-items:center; }
+#datasets input[type=url], #datasets textarea {
+  color:var(--text); background:var(--panel-2); border:1px solid var(--border);
+  border-radius:8px; padding:.58rem .7rem; font:inherit; resize:vertical; min-width:0;
+}
+#datasetsDone, #datasets .card-heading .button-row button { padding:4px 10px; }
+#datasetsDone { font-size:1.2rem; }
+#datasetDrop {
+  text-align:center; border-radius:10px; padding:24px 12px; margin-bottom:18px;
+  border:1px dashed #515e67; background:var(--bg);
+}
+#datasetDrop.dragging { border-color:var(--accent); }
+#datasetDrop p { margin:4px 0 16px; }
+#datasetDrop .button-row { justify-content:center; }
+#datasetRemote .button-row { margin-top:6px; }
+#datasetURL { flex:1 1 180px; }
+.dataset-fields { display:grid; grid-template-columns: minmax(0, 3fr) minmax(85px, 1fr); gap:12px; margin-bottom:12px; }
+#datasetExport .card-heading { margin:14px 0 8px; }
+#datasetChoices { display:grid; gap:6px; max-height:24vh; overflow:auto; }
+#datasetChoices label {
+  grid-template-columns:auto minmax(0,1fr); gap:0 10px; align-items:center;
+  padding:10px; border:1px solid var(--border); border-radius:8px; cursor:pointer;
+}
+#datasetChoices label:has(:checked) { border-color:#42765d; }
+#datasetChoices input { grid-row:1/3; }
+#datasetChoices small, #datasetSource { color:var(--muted); }
+#datasets #datasetMessage { color:var(--accent); margin-bottom:0; }
+#datasets #datasetMessage[role=alert] { color:var(--danger); }
+#datasetBar:not([hidden]) {
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px;
+  margin-top:12px; padding:10px 12px; font-size:.85rem; border-left:3px solid var(--accent);
+}
+.dataset-summary { display:grid; flex:1 1 200px; gap:3px; min-width:0; overflow-wrap:anywhere; }
+#datasetTake { flex:1 1 180px; max-width:100%; }
+#datasetBar button { padding:.48rem .7rem; }
+@media print { #datasetBar, #datasets { display:none !important; } }
