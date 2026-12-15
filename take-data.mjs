@@ -21,7 +21,7 @@ export function takeSummary(name, result, noteCount, error) {
   const measured = points.filter(p => p.deviation_ms != null);
   const rms = measured.length ?
     Math.sqrt(measured.reduce((sum, p) => sum + p.deviation_ms ** 2, 0) / measured.length) : null;
-  return { name, error, fit, rms, byNote: new Map(points.map(p => [p.score, p])),
+  return { name, error, fit, rms, pedals: result?.pedals, byNote: new Map(points.map(p => [p.score, p])),
     missed: noteCount - points.length, extra: strikes - points.length,
     low: points.length < .6 * Math.max(noteCount, strikes) };
 }
@@ -54,7 +54,7 @@ function cell(value) {
 }
 
 export function takeCsv(score, notes, takes) {
-  const lines = ["take,take_name,score,score_note,bar,beat,quarter,pitch,status,strike,onset_ms,expected_ms,deviation_ms,velocity,key_length_ms,fit_bpm,matched,unplayed,extra,rms_ms"];
+  const lines = ["take,take_name,score,score_note,bar,beat,quarter,pitch,status,strike,onset_ms,expected_ms,deviation_ms,velocity,key_length_ms,fit_bpm,matched,unplayed,extra,rms_ms,sustain_cc64,soft_cc67,sostenuto_cc66"];
   takes.forEach((take, i) => {
     for (const note of notes) {
       const point = take.byNote.get(note.index);
@@ -62,7 +62,8 @@ export function takeCsv(score, notes, takes) {
         note.beat, note.q, note.pitch, take.error || (point ? "Matched" : "Unplayed"),
         point && point.strike + 1, point?.onset, point?.expected_ms, point?.deviation_ms,
         point?.velocity, point?.duration, take.fit?.bpm, take.error ? null : take.byNote.size,
-        take.error ? null : take.missed, take.error ? null : take.extra, take.rms].map(cell).join(","));
+        take.error ? null : take.missed, take.error ? null : take.extra, take.rms,
+        point?.pedal, point?.soft_pedal, point?.sostenuto].map(cell).join(","));
     }
   });
   return lines.join("\r\n");

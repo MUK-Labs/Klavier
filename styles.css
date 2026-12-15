@@ -12,7 +12,11 @@
   --pace: #9ccfd8;
   --articulation: #c4a7e7;
   --density: #ebbcba;
-  --plot-height: clamp(336px, 42vh, 550px);
+  --pedal: #69d6df;
+  --soft_pedal: #f79fcc;
+  --sostenuto: #f0d26c;
+  --plot-base: clamp(336px, 42vh, 550px);
+  --plot-height: var(--plot-base);
 }
 * { box-sizing: border-box; }
 body {
@@ -141,14 +145,34 @@ canvas { display:block; width:100%; min-width:0; height:100%; min-height:0; }
 #selectionLabel { font-variant-numeric:tabular-nums; }
 .timeline-card:has(#selection:not([hidden])) #selectionLabel, #variationScope { color:var(--accent); }
 #variationScope { font-size:.8rem; font-weight:500; margin-left:6px; }
-.readouts { display:grid; grid-template-rows:repeat(4,1fr); padding:8px 0 28px 14px; }
-.readouts div { display:flex; flex-direction:column; justify-content:center; color:var(--lane); font-size:.81rem; font-weight:600; }
+.chart { --plot-height:calc(var(--plot-base) + var(--pedal-count, 0) * 84px); }
+#timelineZoom:not([hidden]), .zoom-level { display:flex; align-items:center; gap:7px; }
+#timelineZoom { flex-wrap:wrap; margin:0 0 10px; font-size:.8rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+#timelineZoom button { padding:5px 9px; font-size:.78rem; min-height:30px; }
+#timelineZoom .zoom-level button { font-size:1.04rem; line-height:1; width:31px; }
+#zoomLevel { min-width:4ch; color:var(--text); text-align:center; }
+#zoomTrack { flex:1 1 160px; height:30px; position:relative; border-radius:6px; background:var(--bg); overflow:hidden; }
+#zoomTrack[aria-disabled=false] { touch-action:none; cursor:grab; }
+#zoomTrack[aria-disabled=false]:active { cursor:grabbing; }
+#zoomThumb { position:absolute; inset-block:0; border-radius:5px; background:#a7f3d01c; border:1px solid #a7f3d080; min-width:4px; }
+#zoomTrack[aria-disabled=false] #zoomThumb { background:#a7f3d036; border-color:var(--accent); }
+#zoomTimes { white-space:nowrap; margin:0 5px; }
+@media (max-width:800px) {
+  #zoomTrack { order:1; flex-basis:100%; }
+  #timelineZoom .check { margin-left:auto; }
+}
+.readouts { display:grid; grid-auto-rows:1fr; padding:8px 0 28px 14px; }
+.readouts div:not([hidden]) { display:flex; flex-direction:column; justify-content:center; color:var(--lane); font-size:.81rem; font-weight:600; }
 .readouts strong { color:var(--text); font-size:1.25rem; line-height:1.35; }
 .readouts small { color:var(--muted); font-weight:400; font-size:.73rem; }
 .velocity { --lane:var(--velocity); }
 .pace { --lane:var(--pace); }
 .articulation { --lane:var(--articulation); }
 .density { --lane:var(--density); }
+.pedal { --lane:var(--pedal); }
+.soft_pedal { --lane:var(--soft_pedal); }
+.sostenuto { --lane:var(--sostenuto); }
+#pedalNote:not([hidden]) { display:block; margin-top:3px; }
 .axis-note { display:flex; justify-content:space-between; color:var(--muted); font-size:.8rem; padding-top:8px; }
 .variation { margin-top:12px; }
 #resetControls { padding:.45rem .8rem; }

@@ -1,4 +1,5 @@
 import { TakeComparison } from "./takes.js";
+import { pedals } from "./pedals.mjs";
 
 const $ = id => document.getElementById(id);
 const selectors = ["A", "B"].map(key => $("compare" + key));
@@ -9,10 +10,13 @@ const metrics = {
   length: ["Articulation", "Time from key press to release", "ms"],
   ratio: ["Articulation", "Note length divided by time to the next attack", "ratio"],
   density: ["Density", "Notes in each attack divided by seconds to the next attack", "notes/s"],
+  ...Object.fromEntries(pedals.map(({ key, label, cc }) =>
+    [key, [label, "CC" + cc + " depth at each key strike", "MIDI"]])),
 };
 const units = {
   pace: [["pace", "BPM proxy"], ["interval", "Interval (ms)"]],
   articulation: [["length", "Note length (ms)"], ["ratio", "Duration ratio"]],
+  pedals: pedals.map(({ key, label }) => [key, label]),
 };
 const format = value => String(+value.toFixed(2));
 const average = values => values.reduce((a, b) => a + b, 0) / values.length;
@@ -216,7 +220,8 @@ export class Comparison {
     const width = Number($("compareDetail").value);
     const points = plottedPoints(samples, key, width);
     if (!points.length) {
-      this.notice("This measurement needs " + (key === "length" ? "a completed note in each take." : "two distinct matching attacks."));
+      this.notice(this.measure === "pedals" ? title + " data must be recorded in both takes." :
+        "This measurement needs " + (key === "length" ? "a completed note in each take." : "two distinct matching attacks."));
       return;
     }
     this.points = points;
@@ -247,7 +252,8 @@ export class Comparison {
     const width = this.width = print ? 1100 : Math.max(360, Math.round(chart.clientWidth));
     const height = print ? 360 : Math.max(315, Math.min(440, width * .33));
     const left = 60, right = width - 18, top = 20, bottom = height - 58;
-    const { min, max, ticks } = tickScale(this.points);
+    const { min, max, ticks } = this.measure === "pedals" ?
+      { min: 0, max: 127, ticks: [0, 32, 64, 96, 127] } : tickScale(this.points);
     const x = t => left + t * (right - left);
     const y = v => bottom - (v - min) / (max - min) * (bottom - top);
     chart.setAttribute("viewBox", `0 0 ${width} ${height}`);

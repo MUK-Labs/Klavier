@@ -100,6 +100,12 @@ body.comparing {
 #takeChart .zero { stroke:#95a6a8; stroke-dasharray:5 4; }
 #takeChart .take { stroke-width:1.75; fill:currentColor; }
 #takeChart .mean { stroke-width:3; stroke:currentColor; fill:white; }
+#takeMetrics, #compareLanes { flex-wrap:wrap; }
+#takeMean[hidden], #takeMetrics [hidden] { display:none; }
+#takeChart .pedal-index { fill:currentColor; font-weight:750; font-size:14px; }
+#takeChart .pedal-fill { stroke:none; fill:currentColor; fill-opacity:.15; }
+#takeChart g#takeGuide path { stroke:#52636a; stroke-dasharray:3 3; }
+#takeChart g#takeGuide circle { stroke-dasharray:none; }
 #takeChart #takeGuide { stroke:#77868b; stroke-dasharray:3 3; }
 .take-inspect { font-size:.85rem; padding:10px 0; border-block:1px solid var(--border); }
 .take-inspect button { padding:5px 10px; }

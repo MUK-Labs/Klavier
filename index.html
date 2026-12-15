@@ -16,7 +16,7 @@
   </style>
   <script>
     // Keep the static Pages release together, including nested module imports.
-    const release = "0.6.0";
+    const release = "0.7.0";
     const pageUrl = new URL(location.href);
     const retry = pageUrl.searchParams.has("retry");
     const assetQuery = "?v=" + release + (retry ? "&retry=" + Date.now() : "");
@@ -34,7 +34,7 @@
 
     const modules = ["app.js", "timeline.js", "selection.js", "variation-grid.js", "blind-test.js",
       "compare.js", "gain-curves.js", "score.js", "alignment.mjs", "midi.mjs", "playback.mjs",
-      "passage.mjs", "variations.mjs", "takes.js", "take-data.mjs", "dataset.mjs", "datasets.js", "piano.mjs"];
+      "passage.mjs", "variations.mjs", "takes.js", "take-data.mjs", "dataset.mjs", "datasets.js", "piano.mjs", "pedals.mjs", "zoom.mjs"];
     const map = document.createElement("script");
     map.type = "importmap";
     map.textContent = JSON.stringify({
@@ -233,6 +233,7 @@
             <button data-key="pace" aria-pressed="false">Pace</button>
             <button data-key="articulation" aria-pressed="false">Articulation</button>
             <button data-key="density" aria-pressed="false">Density</button>
+            <button data-key="pedals" aria-pressed="false">Pedals</button>
           </div>
           <div class="view-controls">
             <label id="compareUnitLabel" hidden>Measure <select id="compareUnit"></select></label>
@@ -304,6 +305,9 @@
               <button data-key="deviation_ms" aria-pressed="true">Timing Δ</button>
               <button data-key="velocity" aria-pressed="false">Velocity</button>
               <button data-key="duration" aria-pressed="false">Key length</button>
+              <button data-key="pedal" aria-pressed="false" hidden>Sustain</button>
+              <button data-key="soft_pedal" aria-pressed="false" hidden>Soft pedal</button>
+              <button data-key="sostenuto" aria-pressed="false" hidden>Sostenuto</button>
             </div>
             <div class="button-row">
               <button id="takeExport">Export CSV</button>
@@ -466,6 +470,7 @@
           </div>
           <div class="view-controls">
             <label class="check"><input id="showEvents" type="checkbox" checked /> MIDI events</label>
+            <label class="check" title="Show recorded pedal positions from 0 to 127"><input id="showPedals" type="checkbox" checked /> Pedals</label>
             <label class="check"><input id="showWorm" type="checkbox" aria-controls="wormCard" /> Performance Worm</label>
             <label class="compact-control">Smoothing
               <input id="windowRange" type="range" min="600" max="5000" value="1800" step="100" />
@@ -489,6 +494,22 @@
           </div>
         </div>
         <p id="scoreWarning" hidden></p>
+        <div id="timelineZoom" role="group" aria-label="Timeline zoom" hidden>
+          <div class="zoom-level">
+            <button id="zoomOut" aria-label="Zoom out" title="Zoom out">−</button>
+            <output id="zoomLevel">1×</output>
+            <button id="zoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+          </div>
+          <button id="zoomFit" title="Show the selected passage with a little context">Fit selection</button>
+          <button id="zoomReset" title="Show the entire performance">Full view</button>
+          <div id="zoomTrack" role="slider" aria-label="Pan across the performance" tabindex="0"
+               title="Drag to pan. Use the arrow keys to step, or Home and End to jump.">
+            <canvas id="zoomOverview" aria-hidden="true"></canvas>
+            <span id="zoomThumb"></span>
+          </div>
+          <span id="zoomTimes"></span>
+          <label class="check" title="Move the view when playback reaches its edge"><input type="checkbox" id="zoomFollow" checked/> Follow</label>
+        </div>
         <div class="chart">
           <div class="score-key">Score<small>Pitch</small></div>
           <div class="readouts">
@@ -496,9 +517,12 @@
             <div class="pace">Pace<strong id="livePace">—</strong><small>BPM proxy</small></div>
             <div class="articulation">Articulation<strong id="liveArticulation">—</strong><small>ratio</small></div>
             <div class="density">Density<strong id="liveDensity">—</strong><small>notes/s</small></div>
+            <div class="pedal" hidden>Sustain<strong id="livePedal">—</strong><small>CC64</small></div>
+            <div class="soft_pedal" hidden>Soft pedal<strong id="liveSoft">—</strong><small>CC67</small></div>
+            <div class="sostenuto" hidden>Sostenuto<strong id="liveSostenuto">—</strong><small>CC66</small></div>
             <div class="microtiming" id="timingReadout" title="Root mean square deviation across all matched strikes. Hover or play to see each strike in milliseconds.">Timing Δ<strong id="liveTiming">—</strong><small>ms</small></div>
           </div>
-          <canvas id="timeline" aria-label="MIDI measurements over time" aria-describedby="viewNote selectionLabel scoreStatus scorePosition timingKey"></canvas>
+          <canvas id="timeline" aria-label="MIDI measurements over time" aria-describedby="viewNote pedalNote selectionLabel scoreStatus scorePosition timingKey"></canvas>
           <div id="selection" hidden>
             <span id="selectionStart" class="range-handle" role="slider" tabindex="0" aria-label="Selection start" title="Drag to change the start or use the arrow keys"></span>
             <span id="selectionEnd" class="range-handle" role="slider" tabindex="0" aria-label="Selection end" title="Drag to change the end or use the arrow keys"></span>
@@ -506,7 +530,9 @@
           <span id="playhead" aria-hidden="true" hidden></span>
         </div>
         <div class="timeline-footer">
-          <p id="viewNote" class="view-note"></p>
+          <div class="view-note"><span id="viewNote"></span>
+            <span id="pedalNote" hidden>Hover for pedal depth. Percentages show visible time at or above the dashed line (64).</span>
+          </div>
           <div class="selection-tools">
             <span id="selectionLabel">Drag across the timeline to select a section.</span>
             <button id="selectionAction" disabled>Select section</button>

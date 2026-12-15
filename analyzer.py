@@ -16,6 +16,7 @@ from operator import itemgetter
 
 # Tolerate floating-point noise when translating an entire chord in time.
 TIME_EPSILON_MS = 1e-6
+PEDALS = {64: "pedal", 67: "soft_pedal", 66: "sostenuto"}
 
 
 def _median(values):
@@ -36,7 +37,13 @@ def _reconstruct(events, tail_ms=0):
     """Pair notes in strike order, keeping indices for editing a MIDI copy."""
     active = defaultdict(deque)
     notes = []
-    pedals = []
+    pedals = {name: [] for name in PEDALS.values()}
+    depths = {cc: {} for cc in PEDALS}
+
+    def controller(cc, channel, t, value):
+        # A split keyboard can send pedal data on more than one channel.
+        depths[cc][channel] = value
+        pedals[PEDALS[cc]].append({"t": t, "value": max(depths[cc].values())})
 
     for index, event in enumerate(events):
         t = float(event.get("t", 0.0))
@@ -63,9 +70,13 @@ def _reconstruct(events, tail_ms=0):
                 note = active[key].popleft()
                 note.update(offset=t, duration=t - note["onset"], _off=index)
 
-        # Sustain pedal CC64
-        elif kind == 0xB0 and d1 == 64:
-            pedals.append({"t": t, "value": d2})
+        elif kind == 0xB0 and len(data) >= 3:
+            if d1 in PEDALS:
+                controller(d1, channel, t, d2)
+            elif d1 == 121:  # Reset All Controllers on this channel only.
+                for cc in PEDALS:
+                    if channel in depths[cc]:
+                        controller(cc, channel, t, 0)
 
     # Close currently held notes at the final timestamp so live analysis can use them.
     end_t = float(events[-1]["t"]) + tail_ms if events else 0
@@ -73,6 +84,14 @@ def _reconstruct(events, tail_ms=0):
         for note in stack:
             note.update(offset=end_t, duration=end_t - note["onset"], open=True)
     return notes, pedals
+
+
+def _pedal_at(changes, t):
+    """Keep the last depth until the next message. An absent stream is unknown."""
+    if not changes:
+        return None
+    i = bisect_right(changes, t, key=itemgetter("t"))
+    return changes[i - 1]["value"] if i else 0
 
 
 def _attack_groups(notes, threshold_ms=70.0):
@@ -114,11 +133,12 @@ def _complete_groups(notes, groups, start, end):
 def compare_takes(takes_json, threshold=70):
     """Measure each performance on its own clock and align only the display positions."""
     takes = json.loads(takes_json) if isinstance(takes_json, str) else takes_json
-    pair = []
+    pair, curves = [], []
     for take in takes:
         events = sorted(take["events"], key=itemgetter("t"))
-        notes, _ = _reconstruct(events, take.get("tailMs", 0))
+        notes, pedals = _reconstruct(events, take.get("tailMs", 0))
         pair.append(notes)
+        curves.append(pedals)
     a, b = pair
     if not a or not b:
         raise ValueError("Both performances need MIDI notes.")
@@ -168,6 +188,9 @@ def compare_takes(takes_json, threshold=70):
                 "pitches": [notes[0]["pitch"]],
                 "velocity": [n["velocity"] for n in notes],
             }
+            for key in PEDALS.values():
+                if all(streams[key] for streams in curves):
+                    point[key] = [_pedal_at(streams[key], n["onset"]) for streams, n in zip(curves, notes)]
             if not any(n.get("open") for n in notes):
                 point["length"] = [n["duration"] for n in notes]
                 if has_next:
@@ -261,7 +284,7 @@ def _reference_times(times, positions, indices, mode):
 def analyze_score_take(events_json, matches_json):
     """Measure one original take at its independently matched score notes."""
     events = sorted(json.loads(events_json), key=itemgetter("t"))
-    notes, _ = _reconstruct(events)
+    notes, pedals = _reconstruct(events)
     matches = json.loads(matches_json)  # score index, strike index, written quarter
     positions = {p: (q,) for _, p, q in matches}
     expected, fit = _reference_times([note["onset"] for note in notes], positions,
@@ -273,10 +296,12 @@ def analyze_score_take(events_json, matches_json):
         ref = expected.get(p)
         points.append({"score": s, "strike": p, "onset": note["onset"],
                        "velocity": note["velocity"],
+                       **{key: _pedal_at(changes, note["onset"]) for key, changes in pedals.items()},
                        "duration": None if note.get("open") else note["duration"],
                        "expected_ms": ref,
                        "deviation_ms": note["onset"] - ref if fit and len(matches) > 2 else None})
-    return json.dumps({"points": points, "fit": fit, "strikes": len(notes)}, separators=(",", ":"))
+    return json.dumps({"points": points, "fit": fit, "strikes": len(notes), "pedals": pedals},
+                      separators=(",", ":"))
 
 
 def _score_timing(times, positions, start, end, control, progress, info):
@@ -567,7 +592,6 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
         note.pop("_on")
         note.pop("_off", None)
     articulation = _articulation_values(groups, attacks)
-    pedal_times = [p["t"] for p in pedals]
 
     end_t = float(events[-1]["t"]) + tail_ms if events else 0.0
 
@@ -595,8 +619,6 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
             pace = _clamp(pace, 20.0, 360.0)
 
         art = _median(a["ratio"] for a in local_art)
-        pedal_index = bisect_right(pedal_times, t)
-        pedal = pedals[pedal_index - 1]["value"] if pedal_index else 0
 
         frames.append({
             "t": round(t, 3),
@@ -605,7 +627,7 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
             "articulation": None if art is None else round(art, 4),
             "density": round(density, 4),
             "register": None if pitch is None else round(pitch, 3),
-            "pedal": pedal,
+            **{key: _pedal_at(changes, t) for key, changes in pedals.items()},
             "chord_spread": None if chord_spread is None else round(chord_spread, 3),
         })
         # Signed first differences per second. Missing measurements break
@@ -631,7 +653,7 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
         "frames": frames,
         "notes": notes,
         "attacks": attacks,
-        "pedal": pedals,
+        **pedals,
         "summary": summary,
         "edits": edits,
         "edited_events": edited,
@@ -639,6 +661,6 @@ def analyze_events(events_json, window_ms=1800, step_ms=200, chord_threshold_ms=
             "window_ms": window_ms,
             "step_ms": step_ms,
             "chord_threshold_ms": chord_threshold_ms,
-            "version": "0.3.0",
+            "version": "0.4.0",
         },
     }, separators=(",", ":"))

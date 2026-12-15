@@ -15,12 +15,16 @@ let commit;
 const clamp = (v, min, max) => Math.max(min, Math.min(v, max));
 const labelTime = ms => (ms / 1000).toFixed(3) + " s";
 
-export function layoutSelection(left, right, duration, displayEnd) {
+export function selectionRange() {
+  return range;
+}
+
+export function layoutSelection(left, right, duration, start, end) {
   const x = canvas.offsetLeft + left;
   const width = right - left;
   if (geometry?.x === x && geometry.width === width &&
-      geometry.duration === duration && geometry.displayEnd === displayEnd) return;
-  geometry = { x, width, duration, displayEnd };
+      geometry.duration === duration && geometry.start === start && geometry.end === end) return;
+  geometry = { x, width, duration, start, end };
   render(drag?.draft ?? range);
 }
 
@@ -29,6 +33,7 @@ export function showSelection(value, editable, noteCount) {
   count = noteCount;
   enabled = editable && geometry?.duration > 0;
   action.disabled = !enabled;
+  $("zoomFit").disabled = !value || !enabled;
   canvas.classList.toggle("selectable", enabled);
   if (!drag) render(range);
 }
@@ -42,10 +47,13 @@ function render(value) {
     $("selectionLabel").textContent = "Drag across the timeline to select a section.";
     return;
   }
-  const { x, width, duration, displayEnd } = geometry;
+  const { x, width, duration, start, end } = geometry;
   const { startMs, endMs } = value;
-  const left = width * Math.min(startMs, displayEnd) / displayEnd;
-  const span = width * Math.min(endMs, displayEnd) / displayEnd - left;
+  const left = width * (clamp(startMs, start, end) - start) / (end - start);
+  const span = width * (clamp(endMs, start, end) - start) / (end - start) - left;
+  overlay.hidden = endMs < start || startMs > end;
+  handles.startMs.hidden = startMs < start;
+  handles.endMs.hidden = endMs > end;
   overlay.style.left = (x + left) + "px";
   overlay.style.width = span + "px";
   overlay.classList.toggle("narrow", span < 22);
@@ -62,7 +70,7 @@ function render(value) {
 function timeAt(event) {
   const { left } = canvas.getBoundingClientRect();
   const local = event.clientX - left - (geometry.x - canvas.offsetLeft);
-  return clamp(local / geometry.width * geometry.displayEnd, 0, geometry.duration);
+  return Math.min(geometry.duration, geometry.start + clamp(local / geometry.width, 0, 1) * (geometry.end - geometry.start));
 }
 
 function resize(key, ms) {
@@ -85,8 +93,8 @@ function finish(event, cancel = false) {
 export function setupSelection(onChange) {
   commit = onChange;
   action.onclick = () => {
-    const quarter = geometry.duration / 4;
-    commit(range ? null : { startMs: quarter, endMs: 3 * quarter });
+    const quarter = (Math.min(geometry.duration, geometry.end) - geometry.start) / 4;
+    commit(range ? null : { startMs: geometry.start + quarter, endMs: geometry.start + 3 * quarter });
   };
   chart.addEventListener("pointerdown", event => {
     if (!enabled || drag || event.button !== 0 || !event.isPrimary) return;

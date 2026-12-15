@@ -768,7 +768,9 @@ function demoEvents(variant = "A") {
     const duration = io * (alternate ? 0.92 - 0.22 * Math.sin(i) : 0.78 + 0.28 * arch);
     events.push({ t, data: [0x90, pitch, velocity] });
     events.push({ t: t + duration, data: [0x80, pitch, 0] });
-    if (i === 2) events.push({ t: t + 40, data: [0xB0, 64, 127] });
+    if (i === 2) events.push({ t: t + 40, data: [0xB0, 64, alternate ? 84 : 127] });
+    if (i === 5 && variant === "C") events.push({ t: t - 60, data: [0xB0, 64, 0] },
+      { t: t + 55, data: [0xB0, 64, 107] });
     if (i === 8) events.push({ t: t + 50, data: [0xB0, 64, 0] });
     t += io;
   });
@@ -883,7 +885,7 @@ function loadSession(session, imported = false) {
   drawAll(state.analysis);
   updateClock();
   // Rebuild older sessions from their raw events to include rates and event marks.
-  if (state.analysis?.analysis?.version === "0.3.0") setSessionActions(state.events.length > 0);
+  if (state.analysis?.analysis?.version === "0.4.0") setSessionActions(state.events.length > 0);
   else requestAnalysis();
 }
 
@@ -921,6 +923,7 @@ function exportCsv() {
   const frames = state.analysis?.frames || [];
   const keys = ["t", "velocity", "pace", "articulation", "density", "register", "pedal", "chord_spread"];
   keys.push(...lanes.map(lane => lane.key + "_rate"));
+  keys.push("soft_pedal", "sostenuto");
   const rows = [keys.join(","), ...frames.map(f => keys.map(k => f[k] ?? "").join(","))];
   download("expressive-performance-features.csv", rows.join("\n"), "text/csv");
 }

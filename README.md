@@ -2,7 +2,7 @@
 
 A static, local-first web application for live MIDI visualization aimed at expressive-performance pedagogy and artistic research.
 
-## v0.6 features
+## v0.7 features
 
 - Portable, versioned `.klavier` datasets with local import, export and direct URL loading
 - Import one or more MIDI performances or exported session JSON files
@@ -16,7 +16,8 @@ A static, local-first web application for live MIDI visualization aimed at expre
   - score-free articulation ratio
   - note density
   - register
-  - sustain pedal
+  - sustain, soft and sostenuto pedal depth
+- Horizontal timeline zoom, a draggable overview and score-aligned pedal comparisons
   - chord onset spread (included in exported analysis)
 - Full-width **Expressive timeline** with optional MIDI marks and a **Variability** view
 - Optional MusicXML or MIDI score alignment with bar markers, pitch display and per-note CSV
@@ -101,6 +102,12 @@ Select **Demo performance** or record a take. The four curves summarize a moving
 
 **Variability** shows the signed change per second of each smoothed curve. A rising curve gives positive values, a falling curve gives negative values, and a steady curve stays at zero. Each step compares the current frame to the previous one, 200 ms earlier. Missing measurements break the line.
 
+**Zoom** with **+** and **−** above the timeline, or hold Ctrl or Command while scrolling over a detail. Drag the highlighted window in the overview to pan. Its arrow keys move the view, and Home and End jump to either end. Horizontal scrolling and Shift-scroll also pan. Drag across the timeline to select a passage and choose **Fit selection** to inspect it. **Full view** restores the whole recording. Zooming preserves the playback range and your edits. **Follow** moves the view when playback reaches its edge. Panning during playback turns Follow off.
+
+**Pedals** shows a separate lane for each recorded controller. Sustain uses CC64, soft pedal uses CC67 and sostenuto uses CC66. The steps follow individual MIDI messages, including brief changes between notes, in both timeline views. Hover or play to read depth from 0 to 127. At rest each percentage shows the fraction of visible time at or above 64, marked by a dashed line. This threshold is a display convention. It does not calibrate the physical damper position.
+
+Before the first message of a recorded pedal, its depth defaults to zero. A missing controller stays unmeasured. If several channels carry the same controller, the display uses the highest current depth across them. Timing edits move pedal events along with the notes. **Export CSV** samples depths at the analysis frame times. **Export JSON** includes the event stream with individual timestamps.
+
 In **Shape variation**, every slider applies `axis + gain × (value − axis)` to the underlying performance. At 0× values converge on the axis. At 1× they stay as recorded. At 2× the distance from the axis doubles. Values on the axis stay fixed.
 
 | Control | Value being scaled | Default axis |
@@ -171,6 +178,8 @@ Choose **Velocity** for note-on values, **Pace** for the BPM proxy or attack int
 
 Hover, tap or use the arrow keys on the chart to inspect values. **Detail** offers moving averages of 5, 11 or 25 points. The means and mean absolute difference always use the individual matched values. **Print / Save PDF** opens the browser print dialog with a landscape A4 chart.
 
+Choose **Pedals** and select a controller to compare its depth at each paired strike. This requires the controller in both recordings. For takes with different note counts or pitches, use the shared-score comparison below.
+
 ## Compare multiple takes against one score
 
 Open **Compare → Multiple takes → Try 3 demo takes** for an example. At note 6, one take plays a different pitch. Its line breaks there and the mean uses the other two takes.
@@ -181,7 +190,9 @@ Open **Compare → Multiple takes → Try 3 demo takes** for an example. At note
 4. Choose **Timing Δ**, **Velocity** or **Key length**. Timing uses a separate best-fit tempo for each original recording, independent of timeline edits. A steady performance at another tempo can therefore have the same timing profile. Key length measures the time from press to release in milliseconds.
 5. Hover, tap or step through the score with the arrows. The table shows each take’s value for the same written note. The bold line shows the mean of available values. **IQR** summarizes the spread of the middle half of the takes at that note. A dash indicates missing data. At least two values are needed for IQR.
 
-**Export CSV** includes all three measurements and match status for every written note in every selected take. Note and strike numbers start at 1. **Print / Save PDF** prints the current chart and the per-take table.
+Choose **Sustain**, **Soft pedal** or **Sostenuto** when recorded. Each take has its own row on the same score axis. The table and dots use the MIDI depth at the actual matched strike in each performance. The line between score positions places each controller change proportionally between adjacent matched onsets, using the mean strike time for a chord. Unmatched score positions break the trace. The timeline shows exact performance times.
+
+**Export CSV** includes timing, velocity, key length, match status and three pedal depths for every written note in every selected take. Missing measurements remain blank. Note and strike numbers start at 1. **Print / Save PDF** prints the current chart and the per-take table.
 
 ## Play through MIDI out
 
@@ -294,6 +305,7 @@ Canvas visualizations
 - `blind-test.js` — test setup, lettered listening buttons and identity reveal
 - `variation-grid.js` and `variation-grid.css` — synthetic variations, previews and audition controls
 - `timeline.js` — timeline and Worm rendering
+- `pedals.mjs` and `zoom.mjs` — pedal readouts, score projection and horizontal navigation
 - `selection.js` — timeline selection, handles and keyboard controls
 - `passage.mjs` — selection anchors and their positions in each version of a take
 - `midi.mjs` — MIDI channel messages, held notes and Standard MIDI File encoding

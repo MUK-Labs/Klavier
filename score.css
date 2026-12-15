@@ -23,7 +23,6 @@
 :root { --microtiming:#91bcff; }
 .microtiming { --lane:var(--microtiming); }
 .chart.scored.timed { height:calc(var(--plot-height) + 166px); }
-.chart.timed .readouts { grid-template-rows:repeat(5, 1fr); }
 .chart:not(.timed) #timingReadout { display:none; }
 #liveTiming { font-size:clamp(.95rem, 1.65vw, 1.16rem); }
 #timingKey strong, .microtiming .range-ticks span:nth-child(2) { color:var(--microtiming); }

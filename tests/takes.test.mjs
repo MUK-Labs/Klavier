@@ -66,8 +66,9 @@ test("CSV has one row per written note per take with blanks and original score n
   const lines = takeCsv(score, notes.slice(3), [take, failed]).split("\r\n");
   assert.equal(lines.length, 5);
   assert.ok(lines[1].startsWith('1,"\'=test ""A""","Exercise",4,'));
-  assert.ok(lines[1].endsWith('"Matched",1,40,50,-10,62,90,120,1,1,0,10'));
-  assert.ok(lines[2].endsWith('"Unplayed",,,,,,,120,1,1,0,10'));
+  assert.ok(lines[0].endsWith("sustain_cc64,soft_cc67,sostenuto_cc66"));
+  assert.ok(lines[1].endsWith('"Matched",1,40,50,-10,62,90,120,1,1,0,10,,,'));
+  assert.ok(lines[2].endsWith('"Unplayed",,,,,,,120,1,1,0,10,,,'));
   assert.ok(lines[3].includes('"Unavailable"'));
   assert.equal(failed.rms, null);
 });

@@ -1,6 +1,7 @@
 import { pitchName } from "./alignment.mjs";
 import { demoScore, scoreBytes } from "./score.js";
 import { sameScore, savedPairs, takeSummary, profile, takeCsv } from "./take-data.mjs";
+import { pedals, scorePedal } from "./pedals.mjs";
 
 const $ = id => document.getElementById(id);
 const format = value => value == null ? "—" : String(+value.toFixed(2));
@@ -8,6 +9,8 @@ const metrics = {
   deviation_ms: ["Timing deviations", "ms", "Positive values are late. Negative values are early."],
   velocity: ["Velocity", "MIDI", "Note-on velocity for each matched key."],
   duration: ["Key length", "ms", "Time from key press to release, independent of the pedal."],
+  ...Object.fromEntries(pedals.map(({ key, label, cc }) => [key, [label + " · CC" + cc, "MIDI",
+    "Depth from 0 to 127. The dashed line marks 64. Changes between matched onsets use estimated score positions."]])),
 };
 const palette = ["#07746f", "#bf5130", "#7351ab", "#2676b9", "#986508", "#a93879", "#60812a"];
 const color = i => palette[i] ?? "hsl(" + (i * 137.5 % 360) + " 55% 40%)";
@@ -53,7 +56,6 @@ export class TakeComparison {
       const key = e.target.dataset.key;
       if (!key || key === this.metric) return;
       this.metric = key;
-      for (const button of $("takeMetrics").children) button.setAttribute("aria-pressed", button.dataset.key === key);
       this.display();
     };
     $("takePrint").onclick = () => window.print();
@@ -71,7 +73,9 @@ export class TakeComparison {
       this.rows.forEach((row, i) => {
         const distance = Math.abs(row.x - px);
         if (distance > dx) return;
-        const vertical = row.mean == null ? Infinity : Math.abs(row.y - py);
+        const vertical = this.pedal ? Math.min(...row.values.map((v, j) =>
+          v == null ? Infinity : Math.abs(this.pedalY(j, v) - py))) :
+          row.mean == null ? Infinity : Math.abs(row.y - py);
         if (distance < dx || vertical < dy) {
           nearest = i;
           dx = distance;
@@ -103,7 +107,7 @@ export class TakeComparison {
 
   close() {
     this.id++;
-    this.run = this.results = this.rows = this.notes = this.score = null;
+    this.run = this.results = this.rows = this.notes = this.score = this.traces = null;
     this.demo = this.selected = this.cells = null;
     this.recordings = this.timeline = this.sources = this.references = this.boxes = null;
     $("takeResults").hidden = true;
@@ -176,7 +180,7 @@ export class TakeComparison {
 
   invalidate() {
     this.id++;
-    this.run = this.results = this.rows = null;
+    this.run = this.results = this.rows = this.traces = null;
     $("takeResults").hidden = true;
     const count = this.boxes.filter(box => box.checked).length;
     $("takeCount").textContent = count + " of " + this.boxes.length + " takes selected";
@@ -258,18 +262,30 @@ export class TakeComparison {
   }
 
   display() {
+    for (const button of $("takeMetrics").children) {
+      const key = button.dataset.key;
+      button.hidden = pedals.some(p => p.key === key) && !this.results.some(t => t.pedals?.[key]?.length);
+      if (button.hidden && key === this.metric) this.metric = "deviation_ms";
+    }
+    for (const button of $("takeMetrics").children) button.setAttribute("aria-pressed", button.dataset.key === this.metric);
+    this.pedal = pedals.find(p => p.key === this.metric);
+    this.traces = this.pedal ? this.results.map(t => scorePedal(this.notes, t, this.metric)) : null;
+    $("takeMean").hidden = !!this.pedal;
     this.rows = profile(this.notes, this.results, this.metric);
     const [title, unit, subtitle] = metrics[this.metric];
     const count = this.results.length;
     const shared = this.rows.filter(row => row.count === count).length;
     $("takeTitle").textContent = title;
     $("takeDescription").textContent = unit + " · " + subtitle;
-    $("takeValue").textContent = "At note (" + unit + ")";
+    $("takeValue").textContent = this.pedal ? "Depth at strike" : "At note (" + unit + ")";
     const first = $("takeFrom").selectedOptions[0], last = $("takeTo").selectedOptions[0];
     const range = first.value === last.value ? "Bar " + first.text : "Bars " + first.text + "–" + last.text;
     $("takeCaption").textContent = this.score.name + " · " + range + " · " + count + " takes · " + shared + " of " +
       this.rows.length + " notes measured in every take";
     const warnings = [...(this.score.warnings ?? [])];
+    if (this.pedal && this.results.some(t => !t.error && !t.pedals?.[this.metric]?.length)) {
+      warnings.push("A dash indicates missing pedal data or an unmatched note.");
+    }
     if (this.results.some(t => !t.error && t.low)) warnings.push("Low match coverage. Check the highlighted takes and bar range.");
     if (this.metric === "deviation_ms" && this.results.some(t => t.rms == null && !t.error)) {
       warnings.push("Timing needs three matched strikes spanning at least two score positions in each take.");
@@ -285,7 +301,7 @@ export class TakeComparison {
       const line = document.createElement("span");
       line.className = "sample-line";
       line.style.color = color(i);
-      name.append(line, take.name);
+      name.append(line, (this.pedal ? (i + 1) + " · " : "") + take.name);
       if (take.error) {
         const cell = row.insertCell();
         cell.colSpan = 6;
@@ -314,7 +330,14 @@ export class TakeComparison {
       " · " + pitchName(note.pitch) + " · Note " + (note.index + 1);
     $("takeStats").textContent = count + "/" + this.results.length + " takes · Mean " + format(mean) +
       " · IQR " + format(iqr) + " " + metrics[this.metric][1];
-    this.cells.forEach((cell, j) => { if (cell) cell.textContent = format(values[j]); });
+    this.cells.forEach((cell, j) => {
+      if (cell) cell.textContent = format(values[j]);
+      if (this.pedal) {
+        const dot = $("pedalDot" + j);
+        dot.setAttribute("visibility", values[j] == null ? "hidden" : "visible");
+        if (values[j] != null) dot.setAttribute("cy", this.pedalY(j, values[j]));
+      }
+    });
     $("takeGuide")?.setAttribute("transform", "translate(" + x + " 0)");
   }
 
@@ -322,7 +345,8 @@ export class TakeComparison {
     if (!this.rows || $("takesView").hidden) return;
     const chart = $("takeChart");
     const width = this.width = print ? 1100 : Math.max(325, chart.clientWidth);
-    const height = this.height = print ? 300 : Math.max(250, Math.min(370, width * .28));
+    const height = this.height = this.pedal ? 74 + this.results.length * (print ? 72 : 98) :
+      print ? 300 : Math.max(250, Math.min(370, width * .28));
     const left = 55, right = width - 22, top = 14;
     const first = this.notes[0].q, span = this.notes.at(-1).q - first;
     const x = q => span ? left + (q - first) / span * (right - left) : (left + right) / 2;
@@ -338,7 +362,7 @@ export class TakeComparison {
     const min = this.metric === "deviation_ms" ? -max : 0;
     const y = v => bottom - (v - min) / (max - min) * (bottom - top);
     const markup = [];
-    for (let i = 0; i <= 4; i++) {
+    for (let i = 0; !this.pedal && i <= 4; i++) {
       const tick = min + i * (max - min) / 4;
       markup.push('<path class="' + (tick === 0 ? 'zero' : 'guide') + '" d="M' + left + ' ' + y(tick) +
         'H' + right + '"/><text x="' + (left - 8) + '" y="' + (y(tick) + 4) + '" text-anchor="end">' + format(tick) + '</text>');
@@ -360,7 +384,7 @@ export class TakeComparison {
         '" text-anchor="middle">' + pitchName(row.note.pitch) + '</text>');
     }
     const series = this.results.length;
-    for (let j = 0; j <= series; j++) {
+    for (let j = 0; !this.pedal && j <= series; j++) {
       const isMean = j === series;
       const path = [], dots = [];
       let join = false;
@@ -375,9 +399,40 @@ export class TakeComparison {
       markup.push('<g class="' + (isMean ? 'mean' : 'take') + '" color="' + (isMean ? '#192c33' : color(j)) +
         '"><path d="' + path.join("") + '"/>' + dots.join("") + '</g>');
     }
-    markup.push('<path id="takeGuide" d="M0 ' + top + 'V' + bottom + '"/>');
+    if (this.pedal) this.drawPedals(markup, x, left, right, top, bottom);
+    else markup.push('<path id="takeGuide" d="M0 ' + top + 'V' + bottom + '"/>');
     chart.setAttribute("viewBox", "0 0 " + width + " " + height);
     chart.innerHTML = markup.join("");
     this.inspect(this.cursor);
+  }
+
+  drawPedals(markup, x, left, right, top, bottom) {
+    const height = (bottom - top) / this.results.length;
+    const y = this.pedalY = (j, v) => top + (j + 1) * height - 8 - v / 127 * (height - 16);
+    const dots = [];
+    this.traces.forEach((segments, j) => {
+      const mid = y(j, 64), floor = y(j, 0), tint = color(j);
+      markup.push(`<g color="${tint}">
+        <path class="guide" d="M${left} ${floor}H${right}"/>
+        <path class="zero" d="M${left} ${mid}H${right}"/>
+        <text x="12" y="${mid + 4}" class="pedal-index">${j + 1}</text>
+        <text x="${left - 7}" y="${y(j, 127) + 4}" text-anchor="end">127</text>
+        <text x="${left - 7}" y="${floor + 4}" text-anchor="end">0</text>`);
+      if (!segments.length) markup.push(`<text x="${left + 6}" y="${mid - 8}">No data</text>`);
+      for (const segment of segments) {
+        const start = x(segment[0][0]);
+        const path = segment.map(([q, v], i) => (i ? "H" : "M") + x(q).toFixed(2) +
+          (i ? "V" : " ") + y(j, v).toFixed(2)).join("");
+        if (segment.length === 1) {
+          markup.push(`<circle cx="${start}" cy="${y(j, segment[0][1])}" r="2" fill="currentColor"/>`);
+        } else {
+          markup.push(`<path class="pedal-fill" d="${path}V${floor}H${start}Z"/>
+            <path stroke-width="1.5" d="${path}"/>`);
+        }
+      }
+      markup.push("</g>");
+      dots.push(`<circle id="pedalDot${j}" r="4" fill="${tint}" stroke="white" stroke-width="1.5"/>`);
+    });
+    markup.push(`<g id="takeGuide"><path d="M0 ${top}V${bottom}"/>${dots.join("")}</g>`);
   }
 }
