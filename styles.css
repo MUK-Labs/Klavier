@@ -81,6 +81,14 @@ p { line-height: 1.5; }
 #playButton:not(:disabled) { color:var(--accent); background:#23352e; border-color:#3a5146; }
 #stopButton:not(:disabled) { color:#ff9595; border-color:#894646; }
 #outputStatus.playing { color:var(--accent); }
+#pianoLevel:not([hidden]) { display:flex; align-items:center; gap:6px; color:var(--muted); }
+#pianoVolume { width:76px; }
+#midiOutput { width:172px; }
+@media (min-width:1020px) and (max-width:1450px) {
+  #midiOutput { width:148px; }
+  #outputStatus { flex:1 1 108px; }
+  .transport-row:has(#midiOutput) .device-group { flex:1 1 328px; }
+}
 #clock, strong, output, input[type="number"] { font-variant-numeric: tabular-nums; }
 #clock { min-width:78px; text-align:center; font-size:1.04rem; }
 .muted, .privacy, .view-note, .card-heading p { color: var(--muted); }

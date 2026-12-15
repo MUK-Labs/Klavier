@@ -16,7 +16,7 @@
   </style>
   <script>
     // Keep the static Pages release together, including nested module imports.
-    const release = "0.5.1";
+    const release = "0.6.0";
     const pageUrl = new URL(location.href);
     const retry = pageUrl.searchParams.has("retry");
     const assetQuery = "?v=" + release + (retry ? "&retry=" + Date.now() : "");
@@ -34,7 +34,7 @@
 
     const modules = ["app.js", "timeline.js", "selection.js", "variation-grid.js", "blind-test.js",
       "compare.js", "gain-curves.js", "score.js", "alignment.mjs", "midi.mjs", "playback.mjs",
-      "passage.mjs", "variations.mjs", "takes.js", "take-data.mjs", "dataset.mjs", "datasets.js"];
+      "passage.mjs", "variations.mjs", "takes.js", "take-data.mjs", "dataset.mjs", "datasets.js", "piano.mjs"];
     const map = document.createElement("script");
     map.type = "importmap";
     map.textContent = JSON.stringify({
@@ -117,7 +117,13 @@
           <select id="midiOutput" disabled aria-label="MIDI output">
             <option value="">Choose an output</option>
           </select>
-          <span id="outputStatus" class="muted" role="status">Connect MIDI to list outputs.</span>
+          <label id="pianoLevel" hidden>
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6 M19 6a8 8 0 0 1 0 12"/>
+            </svg>
+            <input id="pianoVolume" type="range" min="0" max="100" value="75" aria-label="Virtual piano volume"/>
+          </label>
+          <span id="outputStatus" class="muted" role="status"></span>
         </div>
         <div class="control-group playback-group">
           <div class="segmented" id="sourceSwitch" role="group" aria-label="Timeline and playback source">
@@ -635,7 +641,9 @@
     </div>
   </main>
 
-  <footer>Expressive Performance Lab · v<span id="release"></span> · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a></footer>
+  <footer>Expressive Performance Lab · v<span id="release"></span> · <a href="https://orcid.org/0000-0002-0849-0580">Adrián Artacho</a>
+    · <a href="https://github.com/sfzinstruments/SalamanderGrandPiano">Salamander Grand Piano</a> samples by Alexander Holm
+    (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, edited for web playback)</footer>
   <script type="module">
     document.getElementById("release").textContent = release;
     try {

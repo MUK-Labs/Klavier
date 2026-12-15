@@ -2,12 +2,12 @@
 
 A static, local-first web application for live MIDI visualization aimed at expressive-performance pedagogy and artistic research.
 
-## v0.5 features
+## v0.6 features
 
 - Portable, versioned `.klavier` datasets with local import, export and direct URL loading
 - Import one or more MIDI performances or exported session JSON files
 - Web MIDI recording triggered by Space or the first incoming MIDI message
-- MIDI output with pause, resume and looping for a whole take or a selected passage
+- Sampled virtual piano through the browser or external MIDI output, with pause, resume and looping
 - Python feature extraction in the browser through **Pyodide** and a Web Worker
 - Raw MIDI preservation
 - Time-varying descriptors:
@@ -185,9 +185,9 @@ Open **Compare → Multiple takes → Try 3 demo takes** for an example. At note
 
 ## Play through MIDI out
 
-1. Connect the piano or its MIDI interface to the computer. Choose **Connect MIDI** and allow access in the browser.
-2. Under **MIDI out**, select the port connected to the instrument. Playback works with no MIDI input attached. The app remembers the selected output ID and waits for you to press **Play**.
-3. Record a take, reopen a session or choose **Demo performance**. Move a variation slider away from 1× to enable **Variation**.
+1. To listen on speakers or headphones, leave **MIDI out** on **Virtual piano**. Use the speaker slider to adjust volume. On first play, the browser loads about 11 MB of piano samples. No MIDI connection or device permission is required.
+2. To use an external instrument instead, connect its MIDI interface, choose **Connect MIDI**, allow browser access and select the instrument under **MIDI out**. The app remembers your selection. Changing the output stops playback.
+3. Open a dataset, record a take, reopen a session or choose **Demo performance**. Move a variation slider away from 1× to enable **Variation**.
 4. Choose **Original** or **Variation**. The source buttons and **Show original** stay in sync. Selecting a passage defaults playback to **Selection**. Switching between **Selection** and **Whole take** during playback starts the new range from its beginning.
 5. Press **Play** or Space to start, pause or resume. Toggle **Loop** to repeat the chosen range. Turning it off lets the current pass finish.
 6. Adjust any **Shape variation** slider or axis as you listen. Playback continues while the app calculates the edit. The playhead keeps its place between the same two strikes, even when the passage changes length. You can also reset controls or switch between **Original** and **Variation** while playing.
@@ -197,7 +197,9 @@ Edits affect upcoming strikes. A shorter note length can release a held key imme
 
 Selection playback restores the pedal state at the left edge and plays only notes struck in the range. At the right edge, held notes and pedals are released before the next pass. Pausing also releases them. Resuming restores pedal positions and replays keys that were held, so you may hear a fresh attack.
 
-The app preserves the recorded channels, velocities, controllers, pedal messages and timing of the selected version. Configure the receiving instrument to listen on the recorded channels. System messages such as MIDI clock and active sensing are excluded. Recording and playback are mutually exclusive, and incoming MIDI is never forwarded live.
+The virtual piano uses five recorded dynamics, responding to note velocities, key releases, sustain, sostenuto and soft pedal on each channel. Its samples fade after roughly four to eight seconds, depending on register. The pedal response is an approximation. The volume slider changes only what you hear. All recordings request the same five sample files, and playback stays in the browser.
+
+External MIDI playback preserves the recorded channels, velocities, controllers, pedal messages and timing of the selected version. Configure the receiving instrument to listen on the recorded channels. System messages such as MIDI clock and active sensing are excluded. Recording and playback are mutually exclusive, and incoming MIDI is never forwarded live.
 
 Keep the tab active during playback. The app schedules up to 20 ms ahead. If the browser falls too far behind, playback stops to avoid sending missed notes in a burst. On stop, the app releases held notes and pedals and sends All Notes Off on the channels it used. Stop before unplugging the instrument, since a disconnected port can no longer receive releases.
 
@@ -295,7 +297,8 @@ Canvas visualizations
 - `selection.js` — timeline selection, handles and keyboard controls
 - `passage.mjs` — selection anchors and their positions in each version of a take
 - `midi.mjs` — MIDI channel messages, held notes and Standard MIDI File encoding
-- `playback.mjs` — timestamped Web MIDI output and transport cleanup
+- `playback.mjs` — timestamped output scheduling and transport cleanup
+- `piano.mjs` and [piano/](piano/) — Web Audio playback and the sampled piano
 - `pyworker.mjs` — Pyodide Web Worker
 - `analyzer.py` — non-destructive MIDI edits and Python feature extraction
 
@@ -312,7 +315,7 @@ For the optional dataset browser test, install Playwright and Chromium, then run
 
 ## License
 
-MIT
+The software is MIT licensed. The [piano recordings](piano/README.md) are adapted from Alexander Holm’s Salamander Grand Piano V3 under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
 ## Fullscreen and remembered MIDI input
 

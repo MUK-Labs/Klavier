@@ -1,6 +1,7 @@
 import { drawAll, lanes, resetScale, setPlayhead } from "./timeline.js";
 import { isChannelMessage, midiFile } from "./midi.mjs";
 import { MidiPlayer } from "./playback.mjs";
+import { VirtualPiano } from "./piano.mjs";
 import { setupSelection, showSelection } from "./selection.js";
 import { anchorPassage, passageRange } from "./passage.mjs";
 import { VariationGrid } from "./variation-grid.js";
@@ -13,6 +14,9 @@ const $ = (id) => document.getElementById(id);
 
 const MIDI_PREF_KEY = "epl-midi-input-v1";
 const OUTPUT_PREF_KEY = "epl-midi-output-v1";
+const piano = globalThis.AudioContext && globalThis.OfflineAudioContext ? new VirtualPiano(() => {
+  if (state.output === piano && player.playing) updateTransport();
+}) : null;
 
 const state = {
   midiAccess: null,
@@ -264,6 +268,10 @@ const grid = new VariationGrid(measures, worker, {
   pick(play) {
     stopPlayback();
     state.pendingCell = play && Boolean(state.output);
+    // Keep the click's audio activation while waiting for the worker.
+    if (state.pendingCell && piano && state.output === piano && !grid.analysis) {
+      piano.unlock().catch(() => stopPlayback("Cannot start audio. Click the cell to retry."));
+    }
     cellReady();
   },
   toggleActive() {
@@ -421,6 +429,7 @@ function updateTransport(message) {
   $("playButton").textContent = player.paused ? "▶ Resume" : player.playing ? "Ⅱ Pause" : "▶ Play";
   $("stopButton").disabled = !player.active && !state.pendingCell;
   $("outputStatus").classList.toggle("playing", player.playing);
+  if (!message && player.playing && state.output === piano) message = piano?.progress;
   if (!message && player.playing) {
     message = grid.blind.active ? "Playing sample " + grid.blind.current.letter :
       analysis.edited_events ? "Playing variation" : "Playing original";
@@ -433,6 +442,7 @@ function updateTransport(message) {
 
 function stopPlayback(message) {
   state.pendingCell = false;
+  if (!player.active && piano && state.output === piano) piano.clear();
   if (player.active) player.stop(message);
   else if (grid.active) updateTransport(message);
 }
@@ -557,18 +567,22 @@ function refreshMidiInputs() {
 
 function refreshMidiOutputs() {
   const select = $("midiOutput");
-  const outputs = [...(state.midiAccess.outputs?.values() || [])].filter(p => p.state !== "disconnected");
+  const outputs = [...(state.midiAccess?.outputs?.values() || [])].filter(p => p.state !== "disconnected");
+  if (piano) outputs.unshift(piano);
   const previous = state.output;
   let id = previous?.id;
-  // Only restore an explicitly selected port. Never route a piano take to
-  // another device just because it happened to be first on the system.
-  try { id ??= localStorage.getItem(OUTPUT_PREF_KEY); } catch { /* storage unavailable */ }
+  // Restore explicit hardware preferences once available. Never move a running
+  // performance to a newly attached instrument or pick an arbitrary MIDI port.
+  if (!player.active && !state.pendingCell && (!previous || previous === piano)) {
+    try { id = localStorage.getItem(OUTPUT_PREF_KEY) ?? id; } catch { /* storage unavailable */ }
+  }
   select.replaceChildren(new Option(outputs.length ? "Choose an output" : "No MIDI outputs", ""));
   for (const port of outputs) select.add(new Option(port.name || `MIDI output ${port.id}`, port.id));
   select.disabled = !outputs.length;
-  state.output = outputs.find(port => port.id === id) || null;
+  state.output = outputs.find(port => port.id === id) ?? (id === "" ? null : piano);
   select.value = state.output?.id || "";
-  if (previous && state.output !== previous) {
+  $("pianoLevel").hidden = !piano || state.output !== piano;
+  if (previous && previous !== piano && state.output !== previous) {
     const message = "MIDI output disconnected.";
     if (player.active || state.pendingCell) stopPlayback(message);
     else updateTransport(message);
@@ -589,7 +603,8 @@ function outputHint() {
 
 function chooseOutput(id) {
   stopPlayback();
-  state.output = state.midiAccess.outputs.get(id) || null;
+  state.output = id === piano?.id ? piano : state.midiAccess?.outputs.get(id) || null;
+  $("pianoLevel").hidden = !piano || state.output !== piano;
   try { localStorage.setItem(OUTPUT_PREF_KEY, id); } catch { /* selection still works */ }
   updateTransport(outputHint());
 }
@@ -937,6 +952,10 @@ function updateFullscreenButton() {
 $("connectMidi").onclick = () => connectMidi();
 $("midiInput").onchange = (e) => { attachInput(e.target.value); e.target.blur(); };
 $("midiOutput").onchange = (e) => { chooseOutput(e.target.value); e.target.blur(); };
+$("pianoVolume").oninput = e => {
+  piano?.setVolume(Number(e.target.value) / 100);
+  e.target.title = "Virtual piano volume · " + e.target.value + "%";
+};
 $("wholeScope").onclick = () => changeScope(false);
 $("selectionScope").onclick = () => changeScope(true);
 $("loopButton").onclick = () => { player.loop = !player.loop; updateTransport(); };
@@ -992,6 +1011,7 @@ setupSelection(changeSelection);
 createControls();
 updateWindowLabel();
 refreshSessions().catch(() => { $("sessionList").textContent = "Saved sessions unavailable in this browser."; });
+refreshMidiOutputs();
 datasets.fromLink();
 restoreMidiIfPermitted();
 
