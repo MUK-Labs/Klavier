@@ -3,138 +3,274 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>Expressive Performance Lab — a phrase, in motion</title>
+<title>Expressive Performance Lab · Comparing interpretations</title>
 <style>
-:root{color-scheme:dark;--bg:#141b16;--ink:#f1f0e9;--muted:#a4aba5;--line:#354039;--green:#c2ebaa;--blue:#70bfff;--red:#ff5768;font-family:Arial,Helvetica,sans-serif}
-*{box-sizing:border-box}body{margin:0;padding:17px;background:var(--bg);color:var(--ink)}header{display:flex;justify-content:space-between;gap:10px;font:9px 'Courier New',monospace;letter-spacing:.08em;color:var(--muted)}header span:last-child{color:var(--green);white-space:nowrap}h1{font-size:clamp(23px,5.8vw,32px);font-weight:400;letter-spacing:-.045em;line-height:1.1;margin:15px 0 8px}h1 em{font-family:Georgia,serif;color:var(--green);font-weight:400}.intro{color:var(--muted);font-size:11px;line-height:1.5;margin:0;max-width:55ch}figure{margin:12px 0 9px}canvas{display:block;width:100%;height:174px}.controls{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding-top:12px;border-top:1px solid var(--line)}label{display:block;min-width:0;font-size:11px}label>span{display:flex;justify-content:space-between;gap:8px}output{font:10px 'Courier New',monospace;color:var(--green)}label:last-child output{color:var(--blue)}input{display:block;width:100%;height:27px;margin:4px 0 0;accent-color:var(--green);cursor:pointer}#sway{accent-color:var(--blue)}footer{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:9px}button{font:11px Arial,sans-serif;color:var(--ink);border:1px solid var(--line);background:transparent;padding:8px 10px;border-radius:4px;cursor:pointer;min-height:32px}button:hover{border-color:var(--muted)}button[aria-pressed=true].preset{color:var(--green);border-color:#73846d;background:#c2ebaa0a}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--green);outline-offset:3px}.presets{display:flex;gap:5px}.note{margin:12px 0 0;font-size:10px;line-height:1.6;color:var(--muted)}.note a{color:var(--green);text-underline-offset:3px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}@media(max-width:330px){body{padding:13px}header{font-size:8px}.controls{gap:12px}button{padding:8px}.intro{font-size:10px}}
+  :root {
+    color-scheme: dark;
+    font: 14px/1.35 system-ui, sans-serif;
+    --ink: #edf2eb;
+    --muted: #a7b6ac;
+    --line: #36413c;
+    --first: #c2ebaa;
+    --other: #7bc5ff;
+  }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { margin: 0; background: #141b18; color: var(--ink) }
+  main { max-width: 1050px; margin: auto; padding: 16px clamp(12px, 2.5vw, 22px) 12px }
+  main.vary { --other: #ffb677 }
+  header, .legend, .row, .scale, nav { display: flex; align-items: center }
+  header, .legend { justify-content: space-between; gap: 7px; flex-wrap: wrap }
+  header small, .legend, .scale, .reading, #notes button { font: 12px/1.25 ui-monospace, monospace }
+  header small { color: var(--muted); font-size: 11px }
+  button, input { cursor: pointer; touch-action: manipulation }
+  button { font: inherit; border: 0; padding: 0; background: none; color: inherit; border-radius: 4px }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px }
+  nav { padding: 3px; border: 1px solid #46554e; border-radius: 7px; gap: 3px }
+  nav button { padding: 7px 13px; font-size: 13px; font-weight: 500; color: #c7d6cb }
+  nav button[aria-pressed=true] { background: var(--first); color: #142319 }
+  .vary nav button[aria-pressed=true] { background: var(--other) }
+  .legend { justify-content: start; gap: 17px; margin: 15px 0 11px }
+  #position { color: var(--ink); margin-left: auto }
+  .first { color: var(--first) }
+  .other { color: var(--other) }
+  .marker::before {
+    content: ''; display: inline-block; vertical-align: 1px; margin-right: 6px;
+    width: 7px; height: 7px; background: currentColor;
+  }
+  .first::before { border-radius: 50% }
+  .lane { border-top: 1px solid var(--line); padding-bottom: 5px }
+  .row { min-height: 34px; gap: 12px; flex-wrap: wrap }
+  h2 { font-size: 13px; font-weight: 500; margin: 0 }
+  .reading { display: flex; margin-left: auto; gap: 20px; font-variant-numeric: tabular-nums }
+  .reading span { min-width: 8ch; text-align: right }
+  .scale { gap: 8px; color: var(--other); width: min(35%,245px); margin-left: auto }
+  input { flex: 1; width: 65px; height: 22px; accent-color: var(--other); margin: 0 }
+  svg { width: 100%; height: 62px; display: block; background: #0e1512; cursor: crosshair }
+  .grid { stroke: #ffffff12 }
+  .axis { stroke: #87988d; opacity: .6; stroke-dasharray: 3 4 }
+  .guide { fill: #f1ffe916 }
+  #notes { display: grid; grid-template-columns: repeat(10,minmax(0,1fr)); gap: 1px }
+  #notes button { min-height: 30px; color: var(--muted) }
+  #notes button[aria-pressed=true] { background: #3e4c44; color: white }
+  #notes button:hover { color: white }
+  footer { margin-top: 8px; color: var(--muted); font-size: 12px }
+  a { color: var(--first) }
+  @media(min-width: 581px) {
+    .vary .row { display: grid; grid-template-columns: 1fr min(35%,245px) 1fr }
+    .scale { width: 100% }
+  }
+  @media(max-width: 580px) {
+    main { padding-block: 12px }
+    nav { width: 100% }
+    nav button { flex: 1; padding-inline: 3px }
+    header small { font-size: 10px }
+    .legend { margin: 11px 0 9px; gap: 11px }
+    .legend, .reading, .scale, #notes button { font-size: 11px }
+    .row { gap: 0; padding: 6px 0; min-height: 30px }
+    .reading { gap: 12px }
+    .scale { width: 100%; order: 1; margin-top: 1px }
+    svg { height: 52px }
+    .vary svg { height: 41px }
+    h2 { font-size: 12px }
+    footer { font-size: 11px }
+  }
+  @media(max-width: 320px) {
+    main { padding: 8px }
+    .legend, .reading, #notes button { font-size: 10px }
+    .legend, .reading { gap: 6px }
+    .reading span { min-width: 7ch }
+    nav button, h2 { font-size: 11px }
+    .marker::before { margin-right: 3px }
+    .vary svg { height: 35px }
+  }
 </style>
 </head>
 <body>
-<header><span>EXPRESSIVE PERFORMANCE LAB</span><span>VISUAL STUDY</span></header>
-<h1>A phrase, <em>in motion.</em></h1>
-<p class="intro">Shape the gesture. See its curves unfold, and its Performance Worm trace a path.</p>
-<figure>
-<canvas id="gesture" aria-hidden="true"></canvas>
-<figcaption class="sr-only">Illustrative MIDI velocity, onset pace and articulation curves on the left. On the right, a Performance Worm plots onset pace horizontally against velocity vertically. These are synthetic shapes, not recorded measurements.</figcaption>
-</figure>
-<div class="controls">
-<label for="arc"><span>Dynamic arc <output id="arc-value" for="arc">70%</output></span><input id="arc" type="range" min="0" max="100" step="1" value="70"></label>
-<label for="sway"><span>Timing sway <output id="sway-value" for="sway">55%</output></span><input id="sway" type="range" min="0" max="100" step="1" value="55"></label>
-</div>
-<footer>
-<div class="presets" role="group" aria-label="Illustrative phrase shapes">
-<button class="preset" type="button" data-preset="even" aria-pressed="false">Even</button>
-<button class="preset" type="button" data-preset="arch" aria-pressed="true">Arch</button>
-<button class="preset" type="button" data-preset="linger" aria-pressed="false">Linger</button>
-</div>
-<button id="motion" type="button" aria-pressed="false">Enable motion</button>
-</footer>
-<p class="note">Illustrative shapes, not captured MIDI. Velocity is not loudness; onset pace is not beat tempo.<span id="standalone-link" hidden> <a href="../">Open the full MIDI app ↗</a></span></p>
-<noscript><p class="note">This interactive sketch needs JavaScript. The full MIDI app is available at the project root.</p></noscript>
+<main>
+  <header>
+    <nav aria-label="Comparison">
+      <button id="compare" aria-pressed="true">Compare takes</button>
+      <button id="vary" aria-pressed="false">Vary take A</button>
+    </nav>
+    <small>Simulated MIDI performances</small>
+  </header>
+  <div class="legend">
+    <span class="marker first">Take A</span>
+    <span class="marker other" id="partner">Take B</span>
+    <span id="position"></span>
+  </div>
+  <div id="lanes"></div>
+  <div id="notes" role="group" aria-label="Inspect a note in the passage"></div>
+  <footer>
+    <span id="caption"></span>
+    <a id="standalone-link" href="../" hidden>Open Expressive Performance Lab ↗</a>
+  </footer>
+</main>
 <script>
 'use strict';
-// Self-contained presentation only: no imports, storage, network, MIDI or audio.
-const params=new URLSearchParams(location.search), token=params.get('prlToken');
-const embedded=window.parent!==window;
-const canvas=document.getElementById('gesture'), ctx=canvas.getContext('2d');
-const arc=document.getElementById('arc'), sway=document.getElementById('sway');
-const motionButton=document.getElementById('motion');
-const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-const presets={even:[0,0],arch:[70,55],linger:[90,95]};
-let width=300, position=.36, raf=0, last=0, inView=true;
-let localMotion=!reduced.matches, parentActive=params.get('motion')!=='off', disposed=false;
-const H=174, tau=Math.PI*2, colors=['#c2ebaa','#70bfff','#ff5768'];
-const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-function sample(u){
-  const a=Number(arc.value)/100, s=Number(sway.value)/100;
-  // Normalized, periodic illustrative contours; NOT the app's analysis algorithm.
-  return [.27+.53*a*(1-Math.cos(tau*u))/2,
-    .5+s*(.25*Math.sin(tau*u)+.08*Math.sin(2*tau*u)),
-    .52+.11*a*Math.sin(tau*u-.7)+.08*s*Math.sin(2*tau*u)];
+const byId = id => document.getElementById(id);
+const token = new URLSearchParams(location.search).get('prlToken');
+const main = document.querySelector('main');
+const pitches = ['C4','E4','G4','A4','G4','C5','B4','G4','D4','C4'];
+// Two illustrative takes of ten equally spaced score notes. Timing is relative
+// to the pulse between the first and last attack, as in Whole span mode.
+const lanes = [
+  {id:'velocity', label:'MIDI velocity', unit:'', min:24, max:124, axis:64, gain:1.6,
+   a:[53,63,69,82,75,92,80,65,56,48], b:[67,72,84,66,59,76,71,81,69,57]},
+  {id:'timing', label:'Onset deviation', unit:' ms', min:-50, max:50, axis:0, gain:0.4,
+   a:[0,-9,-18,6,14,24,12,-10,-15,0], b:[0,14,26,13,-12,-23,-17,8,18,0]},
+  {id:'duration', label:'Key duration', unit:' ms', min:0, max:400, axis:230, gain:1.5,
+   a:[230,195,232,243,267,278,195,173,213,303], b:[208,260,276,179,164,217,264,210,182,323]}
+];
+let varying = false;
+let selected = 5;
+const notes = [];
+const svgNS = 'http://www.w3.org/2000/svg';
+function mark(svg, tag, attrs) {
+  const shape = document.createElementNS(svgNS, tag);
+  for (const [key, value] of Object.entries(attrs)) shape.setAttribute(key, value);
+  svg.append(shape);
+  return shape;
 }
-function text(str,x,y,color='#a4aba5',align='left'){
-  ctx.fillStyle=color;ctx.textAlign=align;ctx.font="9px 'Courier New',monospace";ctx.fillText(str,x,y);
+
+function values(lane) {
+  if (!varying) return lane.b;
+  // Klavier's gain rule, with velocity rounded to a valid MIDI note-on value.
+  return lane.a.map(value => {
+    const scaled = lane.axis + lane.gain * (value - lane.axis);
+    return lane.id === 'velocity' ? Math.min(127, Math.max(1, Math.round(scaled))) : scaled;
+  });
 }
-function dot(x,y,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,tau);ctx.fill();}
-function draw(){
-  if(!ctx||disposed)return;
-  ctx.clearRect(0,0,width,H);
-  const x0=3, tw=Math.max(80,width*.55-9), wx=width*.65, ww=Math.max(45,width-wx-7);
-  const top=27, wh=117;
-  const point=u=>{const v=sample(u);return [wx+clamp((v[1]-.15)/.70,0,1)*ww,top+(1-clamp((v[0]-.18)/.68,0,1))*wh];};
-  text('TIME →',x0,11);text('WORM',wx,11);
-  ctx.strokeStyle='#354039';ctx.lineWidth=1;ctx.beginPath();
-  ctx.moveTo(width*.60,19);ctx.lineTo(width*.60,155);
-  ctx.moveTo(wx,top);ctx.lineTo(wx,top+wh);ctx.lineTo(wx+ww,top+wh);ctx.stroke();
-  text('velocity ↑',wx+3,top+8);text('pace →',wx+ww,163,'#a4aba5','right');
-  const labels=['VELOCITY','PACE','ARTIC.'];
-  for(let j=0;j<3;j++){
-    const row=27+j*44;
-    text(labels[j],x0,row,colors[j]);
-    ctx.strokeStyle='#354039';ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(x0,row+29);ctx.lineTo(x0+tw,row+29);ctx.stroke();
-    ctx.strokeStyle=colors[j];ctx.lineWidth=1.7;ctx.beginPath();
-    for(let i=0;i<=100;i++){const u=i/100,x=x0+tw*u,y=row+30-sample(u)[j]*27;i?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.stroke();
-    dot(x0+tw*position,row+30-sample(position)[j]*27,2.7,colors[j]);
+
+function draw(lane) {
+  const {svg, min, max, axis, id} = lane;
+  const w = svg.clientWidth, h = svg.clientHeight, step = w / pitches.length;
+  const x = i => (i + .5) * step;
+  const y = v => h - 5 - (v - min) / (max - min) * (h - 10);
+  svg.replaceChildren();
+  lane.guide = mark(svg,'rect',{class:'guide',x:selected * step,width:step,height:h});
+  pitches.forEach((_, i) => mark(svg,'line',{class:'grid',x1:x(i),x2:x(i),y1:0,y2:h}));
+  mark(svg,'line',{class:'axis',x1:0,x2:w,y1:y(axis),y2:y(axis)});
+  const width = Math.min(11,step * .24);
+  [lane.a, values(lane)].forEach((series, part) => {
+    const colour = part ? 'var(--other)' : 'var(--first)';
+    if (id === 'velocity') {
+      const points = series.map((value,i) => x(i) + ',' + y(value)).join(' ');
+      mark(svg,'polyline',{points,stroke:colour,fill:'none','stroke-width':1.6,'stroke-dasharray':part?'5 3':'none'});
+    }
+    series.forEach((value,i) => {
+      const px = x(i) + (id === 'velocity' ? 0 : (part ? 1 : -1) * (width + 2) / 2);
+      const py = y(value);
+      if (id === 'duration') {
+        mark(svg,'rect',{x:px-width/2,y:py,width,height:h-py,fill:colour,rx:1.5});
+        return;
+      }
+      if (id === 'timing') mark(svg,'line',{x1:px,x2:px,y1:y(0),y2:py,stroke:colour,'stroke-width':2});
+      if (part) mark(svg,'rect',{x:px-2.5,y:py-2.5,width:5,height:5,fill:colour});
+      else mark(svg,'circle',{cx:px,cy:py,r:3.4,fill:'#0e1512',stroke:colour,'stroke-width':1.7});
+    });
+  });
+}
+
+function inspect(index) {
+  selected = index;
+  const pitch = pitches[index];
+  byId('position').textContent = 'Note ' + (index + 1) + ' · ' + pitch;
+  const other = byId('partner').textContent;
+  const descriptions = [];
+  for (const lane of lanes) {
+    const format = v => (lane.id === 'timing' && v > 0 ? '+' : '') + Math.round(v) + lane.unit;
+    const a = format(lane.a[index]), b = format(values(lane)[index]);
+    lane.first.textContent = a;
+    lane.other.textContent = b;
+    descriptions.push(lane.label + ', Take A ' + a + ', ' + other + ' ' + b);
+    lane.guide.setAttribute('x', index * lane.svg.clientWidth / pitches.length);
   }
-  ctx.strokeStyle='#f1f0e933';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x0+tw*position,30);ctx.lineTo(x0+tw*position,147);ctx.stroke();
-  // Ghost of the entire gesture, plus a fading trail ending at the moving head.
-  ctx.strokeStyle='#70bfff33';ctx.lineWidth=1;ctx.beginPath();
-  for(let i=0;i<=120;i++){const [x,y]=point(i/120);i?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.stroke();
-  let previous=point((position-.58+1)%1);
-  for(let i=1;i<=80;i++){
-    const u=(position-.58+.58*i/80+1)%1, current=point(u);
-    ctx.globalAlpha=.07+.93*i/80;ctx.strokeStyle=i<42?colors[1]:colors[0];ctx.lineWidth=1+2*i/80;
-    ctx.beginPath();ctx.moveTo(...previous);ctx.lineTo(...current);ctx.stroke();previous=current;
-  }
-  ctx.globalAlpha=1;const [x,y]=point(position);dot(x,y,8,'#c2ebaa18');dot(x,y,3.6,colors[0]);
+  notes[selected].setAttribute('aria-description', descriptions.join('. '));
+  notes.forEach((note,i) => {
+    if (i !== selected) note.removeAttribute('aria-description');
+    note.setAttribute('aria-pressed',String(i === index));
+    note.tabIndex = i === index ? 0 : -1;
+  });
 }
-function running(){return !disposed&&localMotion&&parentActive&&inView&&!document.hidden&&Boolean(ctx);}
-function frame(now){
-  raf=0;if(!running())return;
-  if(!last){last=now;}
-  if(now-last>=40){position=(position+Math.min(now-last,100)/10500)%1;last=now;draw();}
-  raf=requestAnimationFrame(frame);
+
+function setMode(mode) {
+  varying = mode;
+  main.classList.toggle('vary',varying);
+  byId('compare').setAttribute('aria-pressed',String(!varying));
+  byId('vary').setAttribute('aria-pressed',String(varying));
+  byId('partner').textContent = varying ? 'Variation' : 'Take B';
+  byId('caption').textContent = varying
+    ? 'At 1× the variation matches take A. At 0× all notes in that row have the same value.'
+    : 'Onset deviation measures how early (−) or late (+) each note begins relative to a steady pulse.';
+  for (const lane of lanes) lane.scale.hidden = !varying;
+  lanes.forEach(draw);
+  inspect(selected);
 }
-function sync(){
-  cancelAnimationFrame(raf);raf=0;last=0;
-  const active=running();
-  document.body.dataset.running=String(active);
-  motionButton.textContent=localMotion?'Pause motion':'Enable motion';
-  motionButton.setAttribute('aria-pressed',String(localMotion));
-  draw();if(active)raf=requestAnimationFrame(frame);
+
+for (const lane of lanes) {
+  const {id, label, gain} = lane;
+  const section = document.createElement('section');
+  section.className = 'lane';
+  section.innerHTML = `
+    <div class="row">
+      <h2>${label}</h2>
+      <label class="scale" hidden>
+        <input id="${id}" type="range" min="0" max="2" step="0.1" value="${gain}" aria-label="${label} gain">
+        <output for="${id}">${gain.toFixed(1)}×</output>
+      </label>
+      <div class="reading"><span class="marker first"></span><span class="marker other"></span></div>
+    </div>
+    <svg aria-hidden="true"></svg>`;
+  byId('lanes').append(section);
+  lane.scale = section.querySelector('.scale');
+  lane.svg = section.querySelector('svg');
+  lane.reading = section.querySelector('.reading');
+  lane.first = section.querySelector('.first');
+  lane.other = section.querySelector('.other');
+  byId(id).addEventListener('input', event => {
+    lane.gain = event.target.valueAsNumber;
+    section.querySelector('output').textContent = lane.gain.toFixed(1) + '×';
+    draw(lane);
+    inspect(selected);
+  });
+  const point = event => {
+    const rect = lane.svg.getBoundingClientRect();
+    const i = Math.floor((event.clientX - rect.left) / rect.width * pitches.length);
+    if (i !== selected) inspect(Math.max(0, Math.min(i, pitches.length - 1)));
+  };
+  lane.svg.addEventListener('pointermove',point);
+  lane.svg.addEventListener('pointerdown',point);
 }
-function send(type,extra={}){if(embedded&&token&&!disposed)parent.postMessage({type,token,...extra},'*');}
-function resize(){
-  width=Math.max(1,canvas.getBoundingClientRect().width);
-  const dpr=Math.min(devicePixelRatio||1,1.5);
-  canvas.width=Math.round(width*dpr);canvas.height=Math.round(H*dpr);
-  if(ctx)ctx.setTransform(dpr,0,0,dpr,0,0);
-  draw();send('prl:resize',{height:Math.ceil(document.body.getBoundingClientRect().height)});
-}
-function updateControls(preset=null){
-  document.getElementById('arc-value').textContent=arc.value+'%';
-  document.getElementById('sway-value').textContent=sway.value+'%';
-  document.querySelectorAll('[data-preset]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.preset===preset)));
-  draw();
-}
-arc.addEventListener('input',()=>updateControls());sway.addEventListener('input',()=>updateControls());
-document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{
-  [arc.value,sway.value]=presets[b.dataset.preset];updateControls(b.dataset.preset);
-}));
-motionButton.addEventListener('click',()=>{localMotion=!localMotion;sync();});
-window.addEventListener('message',event=>{
-  if(!embedded||!token||event.source!==parent||event.data?.token!==token||event.data.type!=='prl:visibility'||typeof event.data.active!=='boolean')return;
-  parentActive=event.data.active;sync();
+
+pitches.forEach((pitch,i) => {
+  const note = document.createElement('button');
+  note.textContent = pitch;
+  note.setAttribute('aria-label','Note ' + (i + 1) + ', ' + pitch);
+  note.addEventListener('click',() => inspect(i));
+  note.addEventListener('keydown',event => {
+    const next = {ArrowLeft:i-1, ArrowRight:i+1, Home:0, End:pitches.length-1}[event.key];
+    if (next == null) return;
+    event.preventDefault();
+    inspect(Math.min(pitches.length-1,Math.max(0,next)));
+    notes[selected].focus();
+  });
+  byId('notes').append(note);
+  notes.push(note);
 });
-document.addEventListener('visibilitychange',sync);
-reduced.addEventListener('change',event=>{if(event.matches){localMotion=false;sync();}});
-const sizeObserver=new ResizeObserver(resize);sizeObserver.observe(document.body);
-const visibilityObserver=new IntersectionObserver(entries=>{inView=entries[0].isIntersecting;sync();});visibilityObserver.observe(canvas);
-window.addEventListener('pagehide',()=>{disposed=true;cancelAnimationFrame(raf);sizeObserver.disconnect();visibilityObserver.disconnect();});
-window.addEventListener('pageshow',event=>{if(event.persisted){disposed=false;sizeObserver.observe(document.body);visibilityObserver.observe(canvas);resize();sync();send('prl:ready');}});
-if(!embedded)document.getElementById('standalone-link').hidden=false;
-resize();sync();send('prl:ready');
+
+byId('compare').addEventListener('click',() => setMode(false));
+byId('vary').addEventListener('click',() => setMode(true));
+byId('standalone-link').hidden = parent !== window;
+setMode(false);
+// No animation or automatic playback. The comparison works identically with motion off.
+function notify(type, extra = {}) { parent.postMessage({type, token, ...extra}, '*'); }
+new ResizeObserver(() => {
+  lanes.forEach(draw);
+  notify('prl:resize',{height:Math.ceil(main.getBoundingClientRect().height)});
+}).observe(main);
+notify('prl:ready');
 </script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Expressive Performance Lab",
-  "description": "See how a phrase takes shape. Live MIDI timelines and a Performance Worm reveal velocity, onset pace and articulation for pedagogy and artistic research. Capture and revisit performances locally in your browser.",
+  "description": "Record MIDI performances and align successive takes with a score. Compare individual keystrokes, generate synthetic variations of a passage and use blind listening tests to investigate how changes in timing, dynamics and articulation affect perceived expression.",
   "category": "learning",
   "format": "Browser tool",
   "status": "prototype",
@@ -16,10 +16,10 @@
     "Local-first"
   ],
   "preview": "./preview.svg",
-  "previewAlt": "Illustrative velocity, onset pace and articulation curves beside a looping pace–velocity Performance Worm on a dark background.",
+  "previewAlt": "Two simulated performances of the same ten notes, compared by MIDI velocity, onset deviation and key duration.",
   "embed": "./index.html",
   "project": "../",
-  "repository": "https://github.com/MUK-research/Klavier",
-  "documentation": "https://github.com/MUK-research/Klavier/blob/main/README.md",
+  "repository": "https://github.com/MUK-Labs/Klavier",
+  "documentation": "https://github.com/MUK-Labs/Klavier/blob/main/README.md",
   "publication": null
 }

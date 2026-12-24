@@ -335,11 +335,9 @@ The software is MIT licensed. The [piano recordings](piano/README.md) are adapte
 - The app stores the last selected MIDI input in `localStorage` (ID, name, and manufacturer). On the next connection it restores that device when it is available.
 - If the browser has already retained MIDI permission for the GitHub Pages origin, the app attempts to reconnect automatically on page load without showing a new permission prompt. If the browser does not expose MIDI permission state, **Connect MIDI** remains the fallback.
 
-## Performance Research Lab portal
+## Bösendorfer Performance Lab portal
 
-Expressive Performance Lab is the fourth project in the [MUK Performance Research Lab portal](https://muk-research.github.io/PORTAL/#projects), after PianoRules, Tutor and Tesserakt 2.0.
-
-Its [project-owned presentation](portal/README.md) contains the manifest, SVG thumbnail and a silent interactive [phrase-and-Worm sketch](https://muk-research.github.io/Klavier/portal/). Edit `portal/metadata.json` to update its description, credits or links centrally; no duplicate content is stored in PORTAL. The sketch is explicitly illustrative and never requests MIDI access. The full app, saved sessions, fullscreen and remembered MIDI settings are unchanged.
+The [PORTAL card](https://muk-labs.github.io/PORTAL/#tool-klavier) introduces recording, comparison and synthetic variation as methods for studying expressive performance. The [interactive illustration](https://muk-labs.github.io/Klavier/portal/) compares two simulated takes note by note and lets visitors vary one take. The [presentation files](portal/README.md) are independent of the full MIDI application.
 
 ---
 

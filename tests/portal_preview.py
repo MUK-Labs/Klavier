@@ -23,10 +23,10 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 manifest = json.loads((ROOT / 'portal/metadata.json').read_text())
-base = 'https://muk-research.github.io/Klavier/portal/metadata.json'
+base = 'https://muk-labs.github.io/Klavier/portal/metadata.json'
 assert manifest['version'] == 1
 assert manifest['title'] == 'Expressive Performance Lab'
-assert urljoin(base, manifest['project']) == 'https://muk-research.github.io/Klavier/'
+assert urljoin(base, manifest['project']) == 'https://muk-labs.github.io/Klavier/'
 for key in ('preview', 'embed'):
     assert (ROOT / 'portal' / manifest[key]).is_file()
 assert manifest['category'] == 'learning'
@@ -66,56 +66,57 @@ with tempfile.TemporaryDirectory() as temp:
             page.wait_for_function("messages.some(m=>m.type==='prl:ready')")
             frame = page.frame_locator('iframe')
             expect(page.locator('iframe')).to_have_attribute('sandbox', 'allow-scripts')
-            expect(frame.locator('body')).to_have_attribute('data-running','true')
+            expect(frame.locator('#notes button')).to_have_count(10)
             assert frame.locator('body').evaluate('()=>window.__hardwareRequests') == 0
-            assert frame.locator('body').evaluate('()=>document.documentElement.scrollWidth <= innerWidth')
-            assert 180 <= page.locator('iframe').evaluate('el=>el.clientHeight') <= 520
-            # Presentation must have no secondary requests: just host and inline sketch.
             assert requests == [url, url+'Klavier/portal/index.html?prlToken=test-token&embed=1&motion=on'], requests
-            frame.locator('#motion').click()
-            expect(frame.locator('body')).to_have_attribute('data-running','false')
-            image = frame.locator('canvas').evaluate('el=>el.toDataURL()')
-            page.wait_for_timeout(140)
-            assert image == frame.locator('canvas').evaluate('el=>el.toDataURL()')
-            frame.locator('#arc').fill('25')
-            expect(frame.locator('#arc-value')).to_have_text('25%')
-            assert image != frame.locator('canvas').evaluate('el=>el.toDataURL()')
-            frame.locator('#sway').fill('80')
-            expect(frame.locator('#sway-value')).to_have_text('80%')
-            frame.get_by_role('button', name='Even', exact=True).click()
-            expect(frame.locator('#arc-value')).to_have_text('0%')
-            expect(frame.locator('#sway-value')).to_have_text('0%')
-            frame.get_by_role('button', name='Linger', exact=True).click()
-            expect(frame.locator('#arc-value')).to_have_text('90%')
-            expect(frame.locator('#sway-value')).to_have_text('95%')
-            frame.get_by_role('button', name='Arch', exact=True).click()
-            frame.locator('#arc').focus()
-            page.keyboard.press('ArrowRight')
-            expect(frame.locator('#arc-value')).to_have_text('71%')
-            frame.locator('#motion').click()
-            page.evaluate('visibility(false)')
-            expect(frame.locator('body')).to_have_attribute('data-running','false')
-            page.evaluate("visibility(true,'wrong-token')")
-            page.wait_for_timeout(100)
-            expect(frame.locator('body')).to_have_attribute('data-running','false')
-            # A child-origin message with a correct token must also be ignored.
-            frame.locator('body').evaluate("()=>window.postMessage({type:'prl:visibility',token:'test-token',active:true},'*')")
-            page.wait_for_timeout(100)
-            expect(frame.locator('body')).to_have_attribute('data-running','false')
-            page.evaluate('visibility(true)')
-            expect(frame.locator('body')).to_have_attribute('data-running','true')
-            frame.locator('#motion').click()
-            page.evaluate('visibility(false);visibility(true)')
-            expect(frame.locator('body')).to_have_attribute('data-running','false')
             expect(frame.locator('#standalone-link')).to_be_hidden()
+            note = frame.get_by_role('button', name='Note 6, C5', exact=True)
+            note.focus()
+            expect(note).to_have_attribute('aria-pressed','true')
+            expect(frame.locator('.reading .first')).to_have_text(['92', '+24 ms', '278 ms'])
+            expect(frame.locator('.reading .other')).to_have_text(['76', '-23 ms', '217 ms'])
+            note.press('ArrowLeft')
+            expect(frame.locator('#position')).to_have_text('Note 5 · G4')
+            page.keyboard.press('ArrowRight')
+            expect(frame.locator('#position')).to_have_text('Note 6 · C5')
+            frame.locator('#vary').press('Enter')
+            expect(frame.locator('#partner')).to_have_text('Variation')
+            expect(frame.locator('.reading .other')).to_have_text(['109', '+10 ms', '302 ms'])
+            # Check all three axes and the full passage, including both endpoints.
+            for gain in ('0','1','2'):
+                for measure in ['velocity','timing','duration']:
+                    frame.locator('#'+measure).fill(gain)
+                for i in range(10):
+                    frame.locator('#notes button').nth(i).click()
+                    values = frame.locator('.reading .first').all_text_contents()
+                    actual = frame.locator('.reading .other').all_text_contents()
+                    for value, reference, result in zip(values,[64,0,230],actual):
+                        expected = reference + int(gain) * (int(value.split()[0]) - reference)
+                        assert int(result.split()[0]) == expected, (i, gain, values, actual)
+            frame.locator('#velocity').press('ArrowLeft')
+            expect(frame.locator('output').first).to_have_text('1.9×')
+            frame.locator('#compare').click()
+            note.click()
+            expect(frame.locator('.reading .other')).to_have_text(['76', '-23 ms', '217 ms'])
+            frame.locator('#vary').click()
+            expect(frame.locator('#velocity')).to_have_value('1.9')
+            page.evaluate('visibility(false)')
+            # Static, user-driven comparisons stay usable when the host pauses motion.
+            frame.locator('#timing').fill('0')
+            expect(frame.locator('.reading .other').nth(1)).to_have_text('0 ms')
+            assert frame.locator('body').evaluate('()=>document.getAnimations().length') == 0
             page.screenshot(path=str(OUTPUT/'portal-sandbox.png'))
-            for width in (280, 320, 375, 600):
+            for width in (210, 230, 280, 320, 348, 375, 581, 600, 870):
                 page.locator('iframe').evaluate('(el,w)=>el.style.width=w+"px"', width)
-                page.wait_for_timeout(80)
-                assert frame.locator('body').evaluate('()=>document.documentElement.scrollWidth <= innerWidth')
-                assert frame.locator('body').evaluate('()=>document.body.scrollHeight <= innerHeight')
+                for mode in ('compare', 'vary'):
+                    frame.locator('#'+mode).click()
+                    page.wait_for_timeout(80)
+                    assert frame.locator('body').evaluate('()=>document.documentElement.scrollWidth <= innerWidth'), width
+                    assert frame.locator('body').evaluate('()=>document.body.scrollHeight <= innerHeight'), width
+                    assert 180 <= page.locator('iframe').evaluate('el=>el.clientHeight') <= 520
+            assert frame.locator('body').evaluate('()=>window.__hardwareRequests') == 0
+            assert len(requests) == 2, requests
             page.goto(url+'Klavier/portal/?motion=off')
-            expect(page.locator('body')).to_have_attribute('data-running','false')
             expect(page.locator('#standalone-link')).to_be_visible()
             page.set_viewport_size({'width':375,'height':700})
             page.screenshot(path=str(OUTPUT/'portal-mobile.png'), full_page=True)
@@ -123,18 +124,17 @@ with tempfile.TemporaryDirectory() as temp:
             page.screenshot(path=str(OUTPUT/'portal-wide.png'), full_page=True)
             assert not errors, errors
             context.close()
-            context = browser.new_context(reduced_motion='reduce')
+            context = browser.new_context(reduced_motion='reduce', has_touch=True)
             page = context.new_page()
             page.goto(url)
             frame = page.frame_locator('iframe')
-            expect(frame.locator('body')).to_have_attribute('data-running','false')
-            expect(frame.locator('#motion')).to_have_attribute('aria-pressed','false')
-            page.evaluate('visibility(true)')
-            expect(frame.locator('body')).to_have_attribute('data-running','false')
-            frame.locator('#motion').click()
-            expect(frame.locator('body')).to_have_attribute('data-running','true')
+            frame.locator('#vary').tap()
+            frame.locator('svg').first.tap(position={'x':15,'y':20})
+            expect(frame.locator('#position')).to_have_text('Note 1 · C4')
+            expect(frame.locator('.reading .other').nth(1)).to_have_text('0 ms')
+            assert frame.locator('body').evaluate('()=>document.getAnimations().length') == 0
             context.close()
             browser.close()
     finally:
         server.shutdown()
-print('PASS: metadata, subpaths, opaque sandbox, handshake, no hardware/storage/network, controls, keyboard, trusted motion messages, persistent manual pause, reduced motion, 280–600px layout.')
+print('PASS: opaque sandbox, note comparisons, variation gains, keyboard, touch, reduced motion and responsive layouts.')
