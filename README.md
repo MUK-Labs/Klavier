@@ -337,7 +337,7 @@ The software is MIT licensed. The [piano recordings](piano/README.md) are adapte
 
 ## Bösendorfer Performance Lab portal
 
-The [PORTAL card](https://muk-labs.github.io/PORTAL/#tool-klavier) introduces recording, comparison and synthetic variation as methods for studying expressive performance. The [interactive illustration](https://muk-labs.github.io/Klavier/portal/) compares two simulated takes note by note and lets visitors vary one take. The [presentation files](portal/README.md) are independent of the full MIDI application.
+The [PORTAL card](https://muk-labs.github.io/PORTAL/#tool-klavier) introduces recording, comparison and synthetic variation as methods for studying expressive performance. The [interactive illustration](https://muk-labs.github.io/Klavier/portal/) lets visitors vary timing, MIDI velocity and key duration independently in one simulated take. The [presentation files](portal/README.md) are independent of the full MIDI application.
 
 ---
 

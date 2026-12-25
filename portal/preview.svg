@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 380" fill="none" role="img" aria-labelledby="title description">
-  <title id="title">Two interpretations of one passage</title>
-  <desc id="description">Green and blue marks compare MIDI velocity, onset deviation and key duration across ten matched notes.</desc>
+  <title id="title">A piano phrase and its synthetic variation</title>
+  <desc id="description">Green marks show the original take. Amber marks show a variation with more pronounced velocity contrasts, steadier timing and greater differences in key duration.</desc>
   <rect width="600" height="380" fill="#121a16"/>
   <g transform="translate(0 3) scale(1 .94)">
   <rect x="352" y="58" width="46" height="250" fill="#eaffef" opacity=".09"/>
@@ -13,36 +13,36 @@
   <path stroke="#27362e" d="M145 60V306M191 60V306M237 60V306M283 60V306M329 60V306M375 60V306M421 60V306M467 60V306M513 60V306M559 60V306"/>
   <path stroke="#667b71" stroke-dasharray="4 5" d="M122 108H582M122 185H582M122 261H582"/>
   <g stroke="#c2ebaa" stroke-width="2.6">
-    <polyline points="145,120 191,109 237,102 283,88 329,96 375,76 421,90 467,107 513,117 559,126"/>
-    <circle cx="145" cy="120" r="4.3" fill="#121a16"/>
+    <polyline points="145,119 191,109 237,103 283,89 329,97 375,79 421,92 467,107 513,116 559,124"/>
+    <circle cx="145" cy="119" r="4.3" fill="#121a16"/>
     <circle cx="191" cy="109" r="4.3" fill="#121a16"/>
-    <circle cx="237" cy="102" r="4.3" fill="#121a16"/>
-    <circle cx="283" cy="88" r="4.3" fill="#121a16"/>
-    <circle cx="329" cy="96" r="4.3" fill="#121a16"/>
-    <circle cx="375" cy="76" r="4.3" fill="#121a16"/>
-    <circle cx="421" cy="90" r="4.3" fill="#121a16"/>
+    <circle cx="237" cy="103" r="4.3" fill="#121a16"/>
+    <circle cx="283" cy="89" r="4.3" fill="#121a16"/>
+    <circle cx="329" cy="97" r="4.3" fill="#121a16"/>
+    <circle cx="375" cy="79" r="4.3" fill="#121a16"/>
+    <circle cx="421" cy="92" r="4.3" fill="#121a16"/>
     <circle cx="467" cy="107" r="4.3" fill="#121a16"/>
-    <circle cx="513" cy="117" r="4.3" fill="#121a16"/>
-    <circle cx="559" cy="126" r="4.3" fill="#121a16"/>
+    <circle cx="513" cy="116" r="4.3" fill="#121a16"/>
+    <circle cx="559" cy="124" r="4.3" fill="#121a16"/>
     <path d="M139 185v0M185 185v9M231 185v18M277 185v-6M323 185v-14M369 185v-24M415 185v-12M461 185v10M507 185v15M553 185v0"/>
     <path stroke-width="7" stroke-linecap="round" d="M139 185h.1M185 194h.1M231 203h.1M277 179h.1M323 171h.1M369 161h.1M415 173h.1M461 195h.1M507 200h.1M553 185h.1"/>
     <path stroke-width="10" d="M139 304v-44M185 304v-37M231 304v-44M277 304v-46M323 304v-51M369 304v-53M415 304v-37M461 304v-33M507 304v-40M553 304v-58"/>
   </g>
-  <g stroke="#7bc5ff" stroke-width="2.6">
-    <polyline stroke-dasharray="6 4" points="145,105 191,99 237,85 283,106 329,114 375,94 421,100 467,89 513,102 559,116"/>
-    <rect x="142" y="102" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="188" y="96" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="234" y="82" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="280" y="103" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="326" y="111" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="372" y="91" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="418" y="97" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="464" y="86" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="510" y="99" width="6" height="6" fill="#7bc5ff"/>
-    <rect x="556" y="113" width="6" height="6" fill="#7bc5ff"/>
-    <path d="M151 185v0M197 185v-14M243 185v-26M289 185v-13M335 185v12M381 185v23M427 185v17M473 185v-8M519 185v-18M565 185v0"/>
-    <path stroke-width="7" stroke-linecap="round" d="M151 185h.1M197 171h.1M243 159h.1M289 172h.1M335 197h.1M381 208h.1M427 202h.1M473 177h.1M519 167h.1M565 185h.1"/>
-    <path stroke-width="10" d="M151 304v-40M197 304v-49M243 304v-52M289 304v-34M335 304v-31M381 304v-41M427 304v-50M473 304v-40M519 304v-35M565 304v-61"/>
+  <g stroke="#ffb677" stroke-width="2.6">
+    <polyline stroke-dasharray="6 4" points="145,127 191,110 237,100 283,78 329,89 375,62 421,81 467,106 513,121 559,135"/>
+    <rect x="142" y="124" width="6" height="6" fill="#ffb677"/>
+    <rect x="188" y="107" width="6" height="6" fill="#ffb677"/>
+    <rect x="234" y="97" width="6" height="6" fill="#ffb677"/>
+    <rect x="280" y="75" width="6" height="6" fill="#ffb677"/>
+    <rect x="326" y="86" width="6" height="6" fill="#ffb677"/>
+    <rect x="372" y="59" width="6" height="6" fill="#ffb677"/>
+    <rect x="418" y="78" width="6" height="6" fill="#ffb677"/>
+    <rect x="464" y="103" width="6" height="6" fill="#ffb677"/>
+    <rect x="510" y="118" width="6" height="6" fill="#ffb677"/>
+    <rect x="556" y="132" width="6" height="6" fill="#ffb677"/>
+    <path d="M151 185v0M197 185v4M243 185v7M289 185v-2M335 185v-6M381 185v-10M427 185v-5M473 185v4M519 185v6M565 185v0"/>
+    <path stroke-width="7" stroke-linecap="round" d="M151 185h.1M197 189h.1M243 192h.1M289 183h.1M335 179h.1M381 175h.1M427 180h.1M473 189h.1M519 191h.1M565 185h.1"/>
+    <path stroke-width="10" d="M151 304v-44M197 304v-34M243 304v-44M289 304v-48M335 304v-54M381 304v-57M427 304v-34M473 304v-28M519 304v-39M565 304v-65"/>
   </g>
   </g>
 </svg>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Expressive Performance Lab · Comparing interpretations</title>
+<title>Expressive Performance Lab · Vary take</title>
 <style>
   :root {
     color-scheme: dark;
@@ -12,25 +12,29 @@
     --muted: #a7b6ac;
     --line: #36413c;
     --first: #c2ebaa;
-    --other: #7bc5ff;
+    --other: #ffb677;
   }
   * { box-sizing: border-box }
   [hidden] { display: none !important }
   body { margin: 0; background: #141b18; color: var(--ink) }
   main { max-width: 1050px; margin: auto; padding: 16px clamp(12px, 2.5vw, 22px) 12px }
-  main.vary { --other: #ffb677 }
-  header, .legend, .row, .scale, nav { display: flex; align-items: center }
-  header, .legend { justify-content: space-between; gap: 7px; flex-wrap: wrap }
-  header small, .legend, .scale, .reading, #notes button { font: 12px/1.25 ui-monospace, monospace }
+  header, .legend, .row, .scale { display: flex; align-items: center }
+  header { justify-content: space-between; gap: 6px; flex-wrap: wrap }
+  h1 { margin: 0; font-size: 17px; font-weight: 550; letter-spacing: -.025em }
+  header small, .legend, output, .reading, .factor, #notes button { font: 12px/1.25 ui-monospace, monospace }
   header small { color: var(--muted); font-size: 11px }
-  button, input { cursor: pointer; touch-action: manipulation }
+  button, input, select { cursor: pointer; touch-action: manipulation }
   button { font: inherit; border: 0; padding: 0; background: none; color: inherit; border-radius: 4px }
   :focus-visible { outline: 2px solid #fff; outline-offset: 2px }
-  nav { padding: 3px; border: 1px solid #46554e; border-radius: 7px; gap: 3px }
-  nav button { padding: 7px 13px; font-size: 13px; font-weight: 500; color: #c7d6cb }
-  nav button[aria-pressed=true] { background: var(--first); color: #142319 }
-  .vary nav button[aria-pressed=true] { background: var(--other) }
-  .legend { justify-content: start; gap: 17px; margin: 15px 0 11px }
+  .scale { gap: 15px; margin: 9px 0 }
+  select {
+    background: #27322e; border: 1px solid #536159; border-radius: 5px;
+    color: var(--ink); padding: 6px 9px; font: inherit; font-size: 13px;
+  }
+  input { flex: 1; min-width: 0; height: 28px; margin: 0; accent-color: var(--other) }
+  output { color: var(--other); font-size: 14px; min-width: 4ch }
+  #caption { color: #c1ccc4; margin: 0; font-size: 12px }
+  .legend { gap: 17px; margin: 14px 0 10px }
   #position { color: var(--ink); margin-left: auto }
   .first { color: var(--first) }
   .other { color: var(--other) }
@@ -40,13 +44,14 @@
   }
   .first::before { border-radius: 50% }
   .lane { border-top: 1px solid var(--line); padding-bottom: 5px }
-  .row { min-height: 34px; gap: 12px; flex-wrap: wrap }
+  .row { min-height: 32px; gap: 10px }
   h2 { font-size: 13px; font-weight: 500; margin: 0 }
+  .factor { color: var(--muted); font-size: 11px }
+  .active h2, .active .factor { color: var(--other) }
+  .active svg { box-shadow: inset 2px 0 var(--other) }
   .reading { display: flex; margin-left: auto; gap: 20px; font-variant-numeric: tabular-nums }
   .reading span { min-width: 8ch; text-align: right }
-  .scale { gap: 8px; color: var(--other); width: min(35%,245px); margin-left: auto }
-  input { flex: 1; width: 65px; height: 22px; accent-color: var(--other); margin: 0 }
-  svg { width: 100%; height: 62px; display: block; background: #0e1512; cursor: crosshair }
+  svg { width: 100%; height: 60px; display: block; background: #0e1512; cursor: crosshair }
   .grid { stroke: #ffffff12 }
   .axis { stroke: #87988d; opacity: .6; stroke-dasharray: 3 4 }
   .guide { fill: #f1ffe916 }
@@ -54,58 +59,63 @@
   #notes button { min-height: 30px; color: var(--muted) }
   #notes button[aria-pressed=true] { background: #3e4c44; color: white }
   #notes button:hover { color: white }
-  footer { margin-top: 8px; color: var(--muted); font-size: 12px }
-  a { color: var(--first) }
-  @media(min-width: 581px) {
-    .vary .row { display: grid; grid-template-columns: 1fr min(35%,245px) 1fr }
-    .scale { width: 100% }
-  }
+  a { display: inline-block; margin-top: 9px; font-size: 12px; color: var(--first) }
   @media(max-width: 580px) {
     main { padding-block: 12px }
-    nav { width: 100% }
-    nav button { flex: 1; padding-inline: 3px }
-    header small { font-size: 10px }
+    h1 { font-size: 16px }
+    header small, .factor { font-size: 10px }
+    .scale { gap: 10px }
     .legend { margin: 11px 0 9px; gap: 11px }
-    .legend, .reading, .scale, #notes button { font-size: 11px }
-    .row { gap: 0; padding: 6px 0; min-height: 30px }
+    .legend, .reading, #notes button, #caption { font-size: 11px }
+    select, output, h2 { font-size: 12px }
+    svg { height: 50px }
+    .row { min-height: 29px; gap: 7px }
     .reading { gap: 12px }
-    .scale { width: 100%; order: 1; margin-top: 1px }
-    svg { height: 52px }
-    .vary svg { height: 41px }
-    h2 { font-size: 12px }
-    footer { font-size: 11px }
   }
   @media(max-width: 320px) {
     main { padding: 8px }
-    .legend, .reading, #notes button { font-size: 10px }
-    .legend, .reading { gap: 6px }
+    .legend, .reading, #notes button, header small { font-size: 10px }
+    .legend, .reading, .scale, .row { gap: 6px }
     .reading span { min-width: 7ch }
-    nav button, h2 { font-size: 11px }
+    h2 { font-size: 11px }
+    select { font-size: 11px; padding-inline: 4px }
     .marker::before { margin-right: 3px }
-    .vary svg { height: 35px }
+    svg { height: 43px }
+  }
+  @media(max-width: 250px) {
+    .scale { flex-wrap: wrap }
+    select { width: 100% }
+    .factor { display: none }
+    .row { gap: 2px }
+    header small { font-size: 9px }
+    svg { height: 36px }
   }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <nav aria-label="Comparison">
-      <button id="compare" aria-pressed="true">Compare takes</button>
-      <button id="vary" aria-pressed="false">Vary take A</button>
-    </nav>
-    <small>Simulated MIDI performances</small>
+    <h1>Vary take</h1>
+    <small>Simulated MIDI performance</small>
   </header>
+  <div class="scale">
+    <select id="parameter" aria-label="Parameter to vary">
+      <option value="timing">Timing</option>
+      <option value="velocity">MIDI velocity</option>
+      <option value="duration">Key duration</option>
+    </select>
+    <input id="gain" type="range" min="0" max="2" step="0.1" aria-describedby="caption">
+    <output for="gain" id="amount"></output>
+  </div>
+  <p id="caption"></p>
   <div class="legend">
-    <span class="marker first">Take A</span>
-    <span class="marker other" id="partner">Take B</span>
+    <span class="marker first">Original</span>
+    <span class="marker other">Variation</span>
     <span id="position"></span>
   </div>
   <div id="lanes"></div>
   <div id="notes" role="group" aria-label="Inspect a note in the passage"></div>
-  <footer>
-    <span id="caption"></span>
-    <a id="standalone-link" href="../" hidden>Open Expressive Performance Lab ↗</a>
-  </footer>
+  <a id="standalone-link" href="../" hidden>Open Expressive Performance Lab ↗</a>
 </main>
 <script>
 'use strict';
@@ -113,17 +123,22 @@ const byId = id => document.getElementById(id);
 const token = new URLSearchParams(location.search).get('prlToken');
 const main = document.querySelector('main');
 const pitches = ['C4','E4','G4','A4','G4','C5','B4','G4','D4','C4'];
-// Two illustrative takes of ten equally spaced score notes. Timing is relative
+// A simulated take of ten evenly spaced written notes. Timing is relative
 // to the pulse between the first and last attack, as in Whole span mode.
 const lanes = [
   {id:'velocity', label:'MIDI velocity', unit:'', min:24, max:124, axis:64, gain:1.6,
-   a:[53,63,69,82,75,92,80,65,56,48], b:[67,72,84,66,59,76,71,81,69,57]},
-  {id:'timing', label:'Onset deviation', unit:' ms', min:-50, max:50, axis:0, gain:0.4,
-   a:[0,-9,-18,6,14,24,12,-10,-15,0], b:[0,14,26,13,-12,-23,-17,8,18,0]},
+   caption:'At 0× every note has a MIDI velocity of 64. At 1× the original velocities return.',
+   original:[53,63,69,82,75,92,80,65,56,48]},
+  {id:'timing', label:'Timing', unit:' ms', min:-50, max:50, axis:0, gain:0.4,
+   caption:'At 0× every note falls on a steady pulse. At 1× the original early (−) and late (+) attacks return.',
+   original:[0,-9,-18,6,14,24,12,-10,-15,0]},
   {id:'duration', label:'Key duration', unit:' ms', min:0, max:400, axis:230, gain:1.5,
-   a:[230,195,232,243,267,278,195,173,213,303], b:[208,260,276,179,164,217,264,210,182,323]}
+   caption:'At 0× every key is held for 230 ms, like the first note. At 1× the original durations return.',
+   original:[230,195,232,243,267,278,195,173,213,303]}
 ];
-let varying = false;
+const parameter = byId('parameter');
+const gain = byId('gain');
+let active;
 let selected = 5;
 const notes = [];
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -135,9 +150,8 @@ function mark(svg, tag, attrs) {
 }
 
 function values(lane) {
-  if (!varying) return lane.b;
   // Klavier's gain rule, with velocity rounded to a valid MIDI note-on value.
-  return lane.a.map(value => {
+  return lane.original.map(value => {
     const scaled = lane.axis + lane.gain * (value - lane.axis);
     return lane.id === 'velocity' ? Math.min(127, Math.max(1, Math.round(scaled))) : scaled;
   });
@@ -153,7 +167,7 @@ function draw(lane) {
   pitches.forEach((_, i) => mark(svg,'line',{class:'grid',x1:x(i),x2:x(i),y1:0,y2:h}));
   mark(svg,'line',{class:'axis',x1:0,x2:w,y1:y(axis),y2:y(axis)});
   const width = Math.min(11,step * .24);
-  [lane.a, values(lane)].forEach((series, part) => {
+  [lane.original, values(lane)].forEach((series, part) => {
     const colour = part ? 'var(--other)' : 'var(--first)';
     if (id === 'velocity') {
       const points = series.map((value,i) => x(i) + ',' + y(value)).join(' ');
@@ -177,14 +191,13 @@ function inspect(index) {
   selected = index;
   const pitch = pitches[index];
   byId('position').textContent = 'Note ' + (index + 1) + ' · ' + pitch;
-  const other = byId('partner').textContent;
   const descriptions = [];
   for (const lane of lanes) {
     const format = v => (lane.id === 'timing' && v > 0 ? '+' : '') + Math.round(v) + lane.unit;
-    const a = format(lane.a[index]), b = format(values(lane)[index]);
+    const a = format(lane.original[index]), b = format(values(lane)[index]);
     lane.first.textContent = a;
     lane.other.textContent = b;
-    descriptions.push(lane.label + ', Take A ' + a + ', ' + other + ' ' + b);
+    descriptions.push(lane.label + ', original ' + a + ', variation ' + b);
     lane.guide.setAttribute('x', index * lane.svg.clientWidth / pitches.length);
   }
   notes[selected].setAttribute('aria-description', descriptions.join('. '));
@@ -195,46 +208,46 @@ function inspect(index) {
   });
 }
 
-function setMode(mode) {
-  varying = mode;
-  main.classList.toggle('vary',varying);
-  byId('compare').setAttribute('aria-pressed',String(!varying));
-  byId('vary').setAttribute('aria-pressed',String(varying));
-  byId('partner').textContent = varying ? 'Variation' : 'Take B';
-  byId('caption').textContent = varying
-    ? 'At 1× the variation matches take A. At 0× all notes in that row have the same value.'
-    : 'Onset deviation measures how early (−) or late (+) each note begins relative to a steady pulse.';
-  for (const lane of lanes) lane.scale.hidden = !varying;
-  lanes.forEach(draw);
-  inspect(selected);
+function showGain() {
+  const amount = active.gain.toFixed(1) + '×';
+  byId('amount').textContent = amount;
+  active.factor.textContent = amount;
+  gain.setAttribute('aria-valuetext', amount);
 }
 
+function selectParameter() {
+  active = lanes.find(lane => lane.id === parameter.value);
+  for (const lane of lanes) lane.section.classList.toggle('active', lane === active);
+  gain.value = active.gain;
+  gain.setAttribute('aria-label', active.label + ' gain');
+  byId('caption').textContent = active.caption;
+  showGain();
+}
+
+parameter.addEventListener('change', selectParameter);
+gain.addEventListener('input', () => {
+  active.gain = gain.valueAsNumber;
+  showGain();
+  draw(active);
+  inspect(selected);
+});
+
 for (const lane of lanes) {
-  const {id, label, gain} = lane;
   const section = document.createElement('section');
   section.className = 'lane';
   section.innerHTML = `
     <div class="row">
-      <h2>${label}</h2>
-      <label class="scale" hidden>
-        <input id="${id}" type="range" min="0" max="2" step="0.1" value="${gain}" aria-label="${label} gain">
-        <output for="${id}">${gain.toFixed(1)}×</output>
-      </label>
+      <h2>${lane.label}</h2>
+      <span class="factor">${lane.gain.toFixed(1)}×</span>
       <div class="reading"><span class="marker first"></span><span class="marker other"></span></div>
     </div>
     <svg aria-hidden="true"></svg>`;
   byId('lanes').append(section);
-  lane.scale = section.querySelector('.scale');
+  lane.section = section;
+  lane.factor = section.querySelector('.factor');
   lane.svg = section.querySelector('svg');
-  lane.reading = section.querySelector('.reading');
   lane.first = section.querySelector('.first');
   lane.other = section.querySelector('.other');
-  byId(id).addEventListener('input', event => {
-    lane.gain = event.target.valueAsNumber;
-    section.querySelector('output').textContent = lane.gain.toFixed(1) + '×';
-    draw(lane);
-    inspect(selected);
-  });
   const point = event => {
     const rect = lane.svg.getBoundingClientRect();
     const i = Math.floor((event.clientX - rect.left) / rect.width * pitches.length);
@@ -260,11 +273,11 @@ pitches.forEach((pitch,i) => {
   notes.push(note);
 });
 
-byId('compare').addEventListener('click',() => setMode(false));
-byId('vary').addEventListener('click',() => setMode(true));
 byId('standalone-link').hidden = parent !== window;
-setMode(false);
-// No animation or automatic playback. The comparison works identically with motion off.
+selectParameter();
+lanes.forEach(draw);
+inspect(selected);
+// All visual changes follow user input, including when motion is disabled.
 function notify(type, extra = {}) { parent.postMessage({type, token, ...extra}, '*'); }
 new ResizeObserver(() => {
   lanes.forEach(draw);

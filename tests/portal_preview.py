@@ -70,46 +70,66 @@ with tempfile.TemporaryDirectory() as temp:
             assert frame.locator('body').evaluate('()=>window.__hardwareRequests') == 0
             assert requests == [url, url+'Klavier/portal/index.html?prlToken=test-token&embed=1&motion=on'], requests
             expect(frame.locator('#standalone-link')).to_be_hidden()
+            expect(frame.get_by_role('heading',name='Vary take')).to_be_visible()
+            expect(frame.get_by_role('button',name='Compare takes')).to_have_count(0)
+            parameter = frame.get_by_role('combobox', name='Parameter to vary')
+            gain = frame.get_by_role('slider')
+            expect(parameter).to_have_value('timing')
+            expect(gain).to_have_accessible_name('Timing gain')
+            expect(gain).to_have_value('0.4')
             note = frame.get_by_role('button', name='Note 6, C5', exact=True)
             note.focus()
             expect(note).to_have_attribute('aria-pressed','true')
-            expect(frame.locator('.reading .first')).to_have_text(['92', '+24 ms', '278 ms'])
-            expect(frame.locator('.reading .other')).to_have_text(['76', '-23 ms', '217 ms'])
+            original = frame.locator('.reading .first')
+            variation = frame.locator('.reading .other')
+            expect(original).to_have_text(['92', '+24 ms', '278 ms'])
+            expect(variation).to_have_text(['109', '+10 ms', '302 ms'])
             note.press('ArrowLeft')
             expect(frame.locator('#position')).to_have_text('Note 5 · G4')
             page.keyboard.press('ArrowRight')
             expect(frame.locator('#position')).to_have_text('Note 6 · C5')
-            frame.locator('#vary').press('Enter')
-            expect(frame.locator('#partner')).to_have_text('Variation')
-            expect(frame.locator('.reading .other')).to_have_text(['109', '+10 ms', '302 ms'])
+            # Switching the parameter preserves earlier edits and note selection.
+            gain.press('Home')
+            expect(variation).to_have_text(['109', '0 ms', '302 ms'])
+            parameter.select_option('velocity')
+            expect(gain).to_have_accessible_name('MIDI velocity gain')
+            expect(gain).to_have_value('1.6')
+            gain.press('End')
+            parameter.select_option('duration')
+            expect(gain).to_have_accessible_name('Key duration gain')
+            expect(gain).to_have_value('1.5')
+            gain.fill('1')
+            parameter.select_option('timing')
+            expect(gain).to_have_value('0')
+            expect(frame.locator('#amount')).to_have_text('0.0×')
+            expect(variation).to_have_text(['120', '0 ms', '278 ms'])
+            gain.press('End')
+            expect(variation).to_have_text(['120', '+48 ms', '278 ms'])
+            expect(original).to_have_text(['92', '+24 ms', '278 ms'])
             # Check all three axes and the full passage, including both endpoints.
-            for gain in ('0','1','2'):
+            for factor in ('0','1','2'):
                 for measure in ['velocity','timing','duration']:
-                    frame.locator('#'+measure).fill(gain)
+                    parameter.select_option(measure)
+                    gain.fill(factor)
                 for i in range(10):
                     frame.locator('#notes button').nth(i).click()
-                    values = frame.locator('.reading .first').all_text_contents()
-                    actual = frame.locator('.reading .other').all_text_contents()
+                    values = original.all_text_contents()
+                    actual = variation.all_text_contents()
                     for value, reference, result in zip(values,[64,0,230],actual):
-                        expected = reference + int(gain) * (int(value.split()[0]) - reference)
-                        assert int(result.split()[0]) == expected, (i, gain, values, actual)
-            frame.locator('#velocity').press('ArrowLeft')
-            expect(frame.locator('output').first).to_have_text('1.9×')
-            frame.locator('#compare').click()
+                        expected = reference + int(factor) * (int(value.split()[0]) - reference)
+                        assert int(result.split()[0]) == expected, (i, factor, values, actual)
             note.click()
-            expect(frame.locator('.reading .other')).to_have_text(['76', '-23 ms', '217 ms'])
-            frame.locator('#vary').click()
-            expect(frame.locator('#velocity')).to_have_value('1.9')
             page.evaluate('visibility(false)')
-            # Static, user-driven comparisons stay usable when the host pauses motion.
-            frame.locator('#timing').fill('0')
-            expect(frame.locator('.reading .other').nth(1)).to_have_text('0 ms')
+            # Static, user-driven variations stay usable when the host pauses motion.
+            parameter.select_option('timing')
+            gain.fill('0')
+            expect(variation.nth(1)).to_have_text('0 ms')
             assert frame.locator('body').evaluate('()=>document.getAnimations().length') == 0
             page.screenshot(path=str(OUTPUT/'portal-sandbox.png'))
-            for width in (210, 230, 280, 320, 348, 375, 581, 600, 870):
+            for width in (210, 230, 251, 280, 320, 348, 375, 581, 600, 870):
                 page.locator('iframe').evaluate('(el,w)=>el.style.width=w+"px"', width)
-                for mode in ('compare', 'vary'):
-                    frame.locator('#'+mode).click()
+                for measure in ('timing','velocity','duration'):
+                    parameter.select_option(measure)
                     page.wait_for_timeout(80)
                     assert frame.locator('body').evaluate('()=>document.documentElement.scrollWidth <= innerWidth'), width
                     assert frame.locator('body').evaluate('()=>document.body.scrollHeight <= innerHeight'), width
@@ -128,7 +148,8 @@ with tempfile.TemporaryDirectory() as temp:
             page = context.new_page()
             page.goto(url)
             frame = page.frame_locator('iframe')
-            frame.locator('#vary').tap()
+            frame.locator('#gain').tap(position={'x':4, 'y':14})
+            expect(frame.locator('#gain')).to_have_value('0')
             frame.locator('svg').first.tap(position={'x':15,'y':20})
             expect(frame.locator('#position')).to_have_text('Note 1 · C4')
             expect(frame.locator('.reading .other').nth(1)).to_have_text('0 ms')
@@ -137,4 +158,4 @@ with tempfile.TemporaryDirectory() as temp:
             browser.close()
     finally:
         server.shutdown()
-print('PASS: opaque sandbox, note comparisons, variation gains, keyboard, touch, reduced motion and responsive layouts.')
+print('PASS: opaque sandbox, parameter selection, independent variation gains, keyboard, touch, reduced motion and responsive layouts.')
